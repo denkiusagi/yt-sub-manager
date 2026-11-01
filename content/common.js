@@ -73,15 +73,6 @@ const YTSM = (() => {
 
   const uid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-  function categoryById(id) {
-    return data?.categories.find((c) => c.id === id) || null;
-  }
-
-  function channelCats(channelId) {
-    if (!data) return [];
-    return data.categories.filter((c) => c.channels.includes(channelId));
-  }
-
   function isExcluded(channelId) {
     // hidden from the normal sub feed only when subscribed on YouTube and
     // member of an exclusive category
@@ -134,8 +125,8 @@ const YTSM = (() => {
   return {
     STORE_KEY,
     get data() { return data; },
-    load, save, update, onChange, uid,
-    categoryById, channelCats, isExcluded,
+    load, update, onChange, uid,
+    isExcluded,
     ensureChannel, toggleCategory, createCategory, deleteCategory
   };
 })();

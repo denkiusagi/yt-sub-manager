@@ -1,7 +1,7 @@
 'use strict';
 
-// Channel pages: injects a category icon to the LEFT of the subscribe button
-// and opens a category-assignment menu (search + list + create new).
+// Channel & video pages: injects a folder-plus icon to the LEFT of the
+// subscribe button and opens the category-assignment menu.
 
 (() => {
   const BTN_ID = 'ytsm-catbtn';
@@ -10,12 +10,13 @@
   const CSS_ID = 'ytsm-css';
 
   const ICON =
-    '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">' +
-    '<path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg>';
+    '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M3.5 5.5H9l2 2h9a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1v-11.5a1 1 0 0 1 1-1z"/>' +
+    '<path d="M12 10.5v5M9.5 13h5"/></svg>';
 
   const CSS = `
-.ytsm-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:36px;
-  margin:0 8px 0 0;background:transparent;border:1px solid #0000001f;border-radius:18px;
+.ytsm-btn{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;
+  margin:0 4px 0 0;background:transparent;border:1px solid #0000001f;border-radius:18px;
   cursor:pointer;color:var(--yt-spec-text-primary,#0f0f0f);vertical-align:middle;padding:0;flex:none;
   align-self:center}
 html[dark] .ytsm-btn,.ytsm-dark .ytsm-btn{color:#f1f1f1;border-color:#ffffff1f}
@@ -30,33 +31,105 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
   border:1px solid #8884;border-radius:8px;background:transparent;color:inherit;outline:none;font:inherit}
 .ytsm-item{display:flex;align-items:center;gap:8px;padding:8px 12px;cursor:pointer;white-space:nowrap}
 .ytsm-item:hover{filter:brightness(0.95)}
-.ytsm-item .ytsm-type{font-size:10px;padding:1px 6px;border-radius:8px;border:1px solid currentColor;opacity:.65;flex:none}
-.ytsm-item .ytsm-check{margin-left:auto;flex:none}
+.ytsm-item .ytsm-type{font-size:10px;padding:1px 6px;border-radius:8px;border:1px solid currentColor;
+  opacity:.65;flex:none;margin-left:auto}
+.ytsm-item .ytsm-check{flex:none}
 .ytsm-item .ytsm-check:not(.on){visibility:hidden}
 .ytsm-new{border-top:1px solid #8884;margin-top:4px;padding-top:6px;cursor:pointer}
-.ytsm-new .t{padding:6px 12px 2px}
-.ytsm-new .row2{display:none;padding:2px 12px;gap:6px}
-.ytsm-new.open .row2{display:flex;flex-wrap:wrap}
-.ytsm-new select{background:transparent;color:inherit;border:1px solid #8884;border-radius:6px;padding:4px;font:inherit}
-.ytsm-new button{border:1px solid #8884;border-radius:6px;background:transparent;color:inherit;padding:4px 10px;cursor:pointer}
-.ytsm-new .row2 input{flex:1;min-width:60px}
+.ytsm-new .lbl{padding:6px 12px 2px}
+.ytsm-new .row1{display:none;padding:2px 12px 0}
+.ytsm-new.open .row1{display:block}
+.ytsm-new .row2{display:none;padding:4px 12px 2px;gap:8px;align-items:center}
+.ytsm-new.open .row2{display:flex}
+.ytsm-new select{background:transparent;color:inherit;border:1px solid #8884;border-radius:6px;padding:4px;font:inherit;flex:1}
+.ytsm-create{border:0!important;border-radius:6px!important;background:#a5e8ae!important;color:#12341a!important;
+  font-weight:600;padding:6px 14px!important;cursor:pointer}
+.ytsm-create:hover{filter:brightness(.95)}
 .ytsm-err{color:#d33;font-size:11px;padding:2px 12px 4px}
 `;
 
   const SUBSCRIBE_SELECTORS = [
     'ytd-subscribe-button-renderer',
     'yt-subscribe-button-view-model',
-    '#subscribe-button'
+    '#subscribe-button',
+    'ytd-watch-metadata #subscribe-button',
+    '#owner #subscribe-button'
   ];
-  const SEL_ALL = SUBSCRIBE_SELECTORS.join(', ');
 
-  let btnEl = null;      // currently mounted button (any page state)
+  function isChannelPath() {
+    return /^\/(channel\/UC[\w-]{22}|@[^/?#]+|c\/[^/?#]+|user\/[^/?#]+)/.test(location.pathname) ||
+      pathId() != null || pathHandle() != null;
+  }
+
+  function isWatchPath() {
+    return location.pathname === '/watch' || /^\/shorts\//.test(location.pathname);
+  }
+
+  // Page-wide scan: find the actual subscribe button regardless of YouTube's
+  // element/class renaming. Matches by button text or aria-label; the masthead
+  // is always excluded so global nav elements can never match.
+  function findSubscribeButton() {
+    const mast = document.querySelector('ytd-masthead');
+    for (const b of document.querySelectorAll('button, [role="button"]')) {
+      if (mast && mast.contains(b)) continue;
+      const t = (b.textContent || '').trim();
+      const a = b.getAttribute('aria-label') || '';
+      if (/^(un)?subscribe(d)?$/i.test(t) || /^(un)?subscribe/i.test(a)) {
+        if (b.offsetWidth || b.offsetHeight || b.getClientRects().length) return b;
+      }
+    }
+    return null;
+  }
+
+  // Notification bell (shown for channels you ARE subscribed to). Some builds
+  // shorten the subscribed state to a bell-only button with no "Subscribed" text.
+  const BELL_SELS = [
+    'yt-bell-button-renderer',
+    'yt-bell-button-view-model',
+    'ytd-notification-preference-button-renderer',
+    '#notification-preference-button',
+    'button[aria-label*="notification" i]',
+    'button[aria-label*="bell" i]',
+    '[title*="notification" i]',
+    '[id*="notification-preference" i]'
+  ];
+
+  function findBellButton() {
+    const mast = document.querySelector('ytd-masthead');
+    for (const sel of BELL_SELS) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (mast && mast.contains(el)) continue;
+        if (el.offsetWidth || el.offsetHeight || el.getClientRects().length) return el;
+      }
+    }
+    return null;
+  }
+
+  function isSubscribeBtn(b) {
+    const t = (b.textContent || '').trim();
+    const a = b.getAttribute('aria-label') || '';
+    return /^(un)?subscribe(d)?$/i.test(t) || /^(un)?subscribe/i.test(a);
+  }
+
+  function matchingButton(scope) {
+    for (const b of scope.querySelectorAll('button')) {
+      if ((b.offsetWidth || b.offsetHeight) && isSubscribeBtn(b)) return b;
+    }
+    return null;
+  }
+
+  function firstVisibleButton(scope) {
+    for (const b of scope.querySelectorAll('button')) {
+      if (b.offsetWidth || b.offsetHeight) return b;
+    }
+    return null;
+  }
+
   let menuHost = null;
-  let channel = null;    // { id, name, handle, thumb, subbed }
   let scanPending = false;
-  let scanTries = 0;
-  let domObserver = null;
+  let retryTimer = 0;
   let breatheTimer = 0;
+  let chanPromise = null;
 
   // ---------- helpers ----------
 
@@ -86,7 +159,26 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
   function metaId() {
     const m = document.querySelector('meta[itemprop="externalId"], meta[itemprop="channelId"]');
     const v = m?.content;
-    return v && /^UC[\w-]{22}$/.test(v) ? v : null;
+    return v && /^UC[\w-]{16,24}$/.test(v) ? v : null;
+  }
+
+  // watch pages: ytInitialPlayerResponse embeds the owner channel id
+  function watchChannelId() {
+    for (const s of document.querySelectorAll('script:not([src])')) {
+      const t = s.textContent;
+      if (!t || !t.includes('"videoDetails"')) continue;
+      const m = t.match(/"videoDetails":\s*\{[\s\S]{0,600}?"channelId":\s*"(UC[\w-]{22})"/);
+      if (m) return m[1];
+    }
+    return null;
+  }
+
+  // watch pages: owner renderer link
+  function ownerHandle() {
+    const a = document.querySelector(
+      'ytd-video-owner-renderer a[href^="/@"], ytd-video-owner-renderer a[href^="/channel/"]');
+    if (!a) return null;
+    return (a.getAttribute('href').match(/\/(@[^/?#]+)/) || [null, null])[1];
   }
 
   function jsonLdId() {
@@ -111,9 +203,11 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     return el?.textContent?.trim() || document.title.replace(/ - YouTube$/, '').trim();
   }
 
+  const watchThumbSel = 'yt-img-shadow#avatar img, ytd-video-owner-renderer img[src*="googleusercontent"]';
   function channelThumb() {
     const img = document.querySelector(
-      'ytd-page-header-renderer img[src*="googleusercontent"], #page-header img[src*="googleusercontent"], yt-page-header-view-model img[src*="googleusercontent"], yt-img-shadow#avatar img');
+      'ytd-page-header-renderer img[src*="googleusercontent"], #page-header img[src*="googleusercontent"], ' +
+      'yt-page-header-view-model img[src*="googleusercontent"], ' + watchThumbSel);
     return img?.src || null;
   }
 
@@ -140,25 +234,53 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
   }
 
   function subbedState() {
-    const btn = document.querySelector('ytd-subscribe-button-renderer, yt-subscribe-button-view-model');
-    const t = (btn?.textContent || '').trim();
-    if (t === 'Subscribed') return true;
-    if (t === 'Subscribe') return false;
-    return null; // unknown locale
+    // page's authoritative signal first (matches the real saved DOM); scoped so
+    // hydrated recommendations can't leak "subscribed" from other channels
+    const subbedScoped = document.querySelector([
+      'ytd-watch-metadata ytd-video-owner-renderer[subscribed]',
+      '#below ytd-subscribe-button-renderer[subscribed]',
+      'yt-page-header-view-model [subscribed]',
+      'ytd-page-header-renderer [subscribed]'
+    ].join(','));
+    if (subbedScoped) return true;
+    // actual subscribe button text (authoritative otherwise)
+    const sub = findSubscribeButton();
+    if (sub) {
+      const t = (sub.textContent || '').trim().toLowerCase();
+      const a = (sub.getAttribute('aria-label') || '').trim().toLowerCase();
+      if (t === 'subscribe') return false;
+      if (t === 'subscribed' || t.startsWith('unsubscribe')) return true;
+      if (a.startsWith('un')) return true;           // "Unsubscribe..." state
+      if (a.startsWith('subscribe')) return false;   // "Subscribe to..." state
+    }
+    // a visible notification bell is only rendered for subscribed channels
+    if (findBellButton()) return true;
+    const legacy = document.querySelector('ytd-subscribe-button-renderer, yt-subscribe-button-view-model');
+    const tt = (legacy?.textContent || '').trim();
+    if (/subscribed/i.test(tt)) return true;
+    if (/^unsubscribe/i.test(tt)) return true;
+    if (/^subscribe$/i.test(tt)) return false;
+    return null; // unknown locale / undecided
   }
 
   async function resolveChannel() {
-    const id = pathId() || metaId() || jsonLdId() || headerId();
-    const handle = pathHandle();
+    const id = pathId() || metaId() || watchChannelId() || jsonLdId() || headerId();
+    const handle = pathHandle() || (id ? null : ownerHandle());
     if (!id && !handle) return null;
     const realId = id || (handle ? await resolveHandle(handle) : null);
     return {
       id: realId || handle, // pseudo-id (handle) is fine; feed script stores handle mappings too
       name: channelName(),
-      handle: handle,
+      handle,
       thumb: channelThumb(),
       subbed: subbedState() ?? undefined
     };
+  }
+
+  // resolves once per page state (reset on navigation)
+  function chanInfo() {
+    if (!chanPromise) chanPromise = resolveChannel();
+    return chanPromise;
   }
 
   // ---------- button mounting ----------
@@ -169,26 +291,24 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     requestAnimationFrame(scan);
   }
 
+  function retryScan() {
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { retryTimer = 0; scan(); }, 300);
+  }
+  let tries = 0;
+
   function scan() {
     scanPending = false;
     if (document.hidden) return; // resume via visibilitychange
     injectCss();
 
-    const onChannel =
-      pathId() || pathHandle() ||
-      document.querySelector(SEL_ALL) != null;
+    const isWatch = isWatchPath();
+    const onChannel = isChannelPath() || isWatch;
 
-    if (!onChannel) {
-      if (domObserver) { domObserver.disconnect(); domObserver = null; }
-      teardown(false);
-      return;
-    }
+    if (!onChannel) { removeButtons(); return; }
 
-    // observe while on channel/watch pages so late-rendered headers are caught
-    if (!domObserver) {
-      domObserver = new MutationObserver(scheduleBreathing);
-      domObserver.observe(document.body, { childList: true, subtree: true });
-    }
+    // resolve channel info once (used by the menu; also persists the channel)
+    chanInfo().catch(() => {});
 
     // pick the first visible subscribe container
     let container = null;
@@ -198,22 +318,74 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       }
       if (container) break;
     }
+
+    // anchor: prefer the actual subscribe button within the container (avoid
+    // anchoring on the bell that may live beside it), else first visible button
+    let anchor = null;
+    if (container) {
+      anchor = matchingButton(container) || firstVisibleButton(container);
+    }
+    // fall back to page-wide scans: subscribe text, then bell-only UIs.
+    // both scans skip the masthead, and the bell fallback only makes sense on
+    // channel/watch pages (elsewhere the global bell would false-match).
+    if (!anchor) {
+      const sub = findSubscribeButton();
+      if (sub) {
+        anchor = sub;
+        container = sub.parentElement || container;
+      }
+    }
+    if (!anchor) {
+      const bell = findBellButton();
+      if (bell) {
+        anchor = bell;
+        container = bell.parentElement || container;
+      }
+    }
+    // last resort on watch pages: the owner row itself (avatar, name, actions)
+    if (!anchor && isWatch) {
+      for (const sel of ['ytd-video-owner-renderer', 'yt-video-owner-view-model', '#owner']) {
+        for (const el of document.querySelectorAll(sel)) {
+          if (el.offsetWidth || el.offsetHeight || el.getClientRects().length) {
+            anchor = firstVisibleButton(el);
+            container = el;
+            if (anchor) break;
+          }
+        }
+        if (anchor) break;
+      }
+    }
+
     if (!container) {
-      if (scanTries++ < 900) scheduleScan(); // keep polling until it renders (~15s)
+      if (tries < 60) {
+        if (tries === 59) dumpDiagnostics(); // one console dump if we never mount
+        tries++;
+        retryScan();
+      }
       return;
     }
-    scanTries = 0;
+    tries = 0;
+    clearTimeout(retryTimer);
+    retryTimer = 0;
+
+    // insert to the LEFT of the whole subscribe/bell cluster — climb out of
+    // YouTube's animation internals (smartimation/masking + button shapes)
+    // where our icon would be clipped or hidden by YouTube's own renderers
+    const cluster = anchor ? clusterTop(anchor) : null;
+    const parent = cluster ? cluster.parentElement : container;
+    const beforeNode = cluster || container.firstChild;
+
+    // ensure the wrapper we insert into lays out horizontally (some wrappers,
+    // like #subscribe-button in watch metadata, are plain block containers that
+    // would stack our icon above the button)
+    flexRowOnce(parent);
+
+    // idempotent: don't touch the DOM if the button is already in place
+    const existing = document.getElementById(BTN_ID);
+    if (cluster && existing && existing.isConnected && existing.parentElement === parent) return;
 
     // never leave stale/duplicate buttons behind
-    for (const old of document.querySelectorAll('.' + BTN_CLS + ', #' + BTN_ID)) old.remove();
-
-    // insert to the LEFT of the actual visible subscribe button
-    let anchor = null;
-    for (const b of container.querySelectorAll('button')) {
-      if (b.offsetWidth || b.offsetHeight) { anchor = b; break; }
-    }
-    const parent = anchor ? anchor.parentElement : container;
-    const beforeNode = anchor || container.firstChild;
+    removeButtons();
 
     const btn = document.createElement('button');
     btn.id = BTN_ID;
@@ -227,17 +399,78 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       openMenu(btn);
     });
     parent.insertBefore(btn, beforeNode);
-    btnEl = btn;
   }
 
-  function teardown(removeObserver) {
-    btnEl?.remove();
-    document.getElementById(BTN_ID)?.remove();
-    document.querySelectorAll('.' + BTN_CLS).forEach((b) => b.remove());
-    btnEl = null;
-    closeMenu();
-    channel = null;
-    if (removeObserver && domObserver) { domObserver.disconnect(); domObserver = null; }
+  function removeButtons() {
+    document.querySelectorAll('.' + BTN_CLS + ', #' + BTN_ID).forEach((b) => b.remove());
+  }
+
+  // Some wrappers YouTube uses (e.g. #subscribe-button inside watch metadata)
+  // are plain block containers: our icon would stack above the button cluster.
+  // Once per wrapper, nudge it into a horizontally centered flex row.
+  const flexed = new WeakSet();
+  function flexRowOnce(parent) {
+    if (!parent || flexed.has(parent)) return;
+    flexed.add(parent);
+    try {
+      // do not touch complex containers (rows holding avatar/name, etc.)
+      if (parent.children.length > 3) return;
+      const cs = getComputedStyle(parent);
+      if (cs.display === 'flex' || cs.display === 'inline-flex') {
+        if ((cs.flexDirection || '').includes('column')) parent.style.flexDirection = 'row';
+        if (cs.alignItems !== 'center') parent.style.alignItems = 'center';
+        return;
+      }
+      parent.style.display = 'inline-flex';
+      parent.style.alignItems = 'center';
+    } catch (_) { /* ignore */ }
+  }
+
+  // climb from an anchor button up to the top of YouTube-managed wrappers so
+  // that we can insert OUTSIDE the clipped/animated subtree. ytSmartImationsContent
+  // is kept as a boundary because that is the horizontal row that lays out the
+  // subscribed button and bell side by side.
+  function clusterTop(anchor) {
+    const skipTag = /^(YT-SMARTIMATION|YT-BUTTON-SHAPE|YTD-SUBSCRIBE-BUTTON-RENDERER|YTD-SUBSCRIPTION-NOTIFICATION-TOGGLE-BUTTON-RENDERER-NEXT|YTD-SUBSCRIBE-NOTIFICATION-PREFERENCE-BUTTON-RENDERER|YTD-NOTIFICATION-PREFERENCE-BUTTON-RENDERER|YT-SUBSCRIBE-BUTTON-VIEW-MODEL|YT-BUTTON-VIEW-MODEL|YTD-BUTTON-RENDERER|YT-BUTTON-RENDERER|YT-SLIM-SUBSCRIBE-BUTTON-RENDERER)$/i;
+    const skipCls = /ytAnimatedAction/i;
+    let top = anchor;
+    while (top.parentElement && (
+      skipTag.test(top.parentElement.tagName) ||
+      skipCls.test(top.parentElement.className))) {
+      top = top.parentElement;
+    }
+    return top;
+  }
+
+  // one-shot console report of what the page looks like to the scanner; used to
+  // diagnose pages where the button never mounts
+  function dumpDiagnostics() {
+    try {
+      const info = { url: location.href };
+      info.subscribeSelectors = SUBSCRIBE_SELECTORS.map((sel) => {
+        const els = [...document.querySelectorAll(sel)];
+        return sel + ' x' + els.length + (els.some((e) => e.offsetWidth || e.offsetHeight) ? ' (visible)' : ' (hidden/none visible)');
+      });
+      info.subscribeLikeButtons = [...document.querySelectorAll('button, [role="button"]')]
+        .filter((b) => /ubscri/i.test((b.textContent || '') + (b.getAttribute('aria-label') || '')))
+        .slice(0, 10)
+        .map((b) => { const t = (b.textContent || '').trim(); const a = b.getAttribute('aria-label') || ''; return `<${(b.tagName + '.' + b.className).slice(0, 40)}> text="${t.slice(0, 24)}" aria="${a.slice(0, 40)}"`; });
+      info.bellSelectors = BELL_SELS.map((sel) => {
+        const els = [...document.querySelectorAll(sel)];
+        return sel + ' x' + els.length + (els.some((e) => e.offsetWidth || e.offsetHeight) ? ' (visible)' : ' (hidden)');
+      });
+      info.notificationish = [...document.querySelectorAll('button, [role="button"], [aria-label], [title]')]
+        .filter((e) => {
+          const a = (e.getAttribute('aria-label') || '') + (e.getAttribute('title') || '');
+          return /notif|bell/i.test(a);
+        })
+        .slice(0, 10)
+        .map((e) => `<${(e.tagName + '.' + (e.className.baseVal !== undefined ? e.className.baseVal : e.className)).slice(0, 40)}> aria="${(e.getAttribute('aria-label') || '').slice(0, 40)}"`);
+      info.ownerRow = ['ytd-video-owner-renderer', 'yt-video-owner-view-model', '#owner']
+        .map((sel) => sel + ' x' + document.querySelectorAll(sel).length);
+      info.mounted = document.getElementById(BTN_ID) != null;
+      console.warn('[YT Sub Manager] could not mount the category button — diagnostics:', info);
+    } catch (err) { console.warn('[YT Sub Manager] diagnostic error', err); }
   }
 
   function closeMenu() {
@@ -252,8 +485,12 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
   async function openMenu(btn) {
     closeMenu();
     await YTSM.load();
-    if (!channel) channel = await resolveChannel();
-    if (!channel) return;
+    let channel = await chanInfo();
+    if (!channel) { // retry a beat later (DOM may not be parsed yet)
+      await new Promise((r) => setTimeout(r, 400));
+      channel = await chanInfo();
+    }
+    if (!channel || !channel.id) return;
 
     // persist channel + its subscription state once, on open
     await YTSM.ensureChannel(channel);
@@ -286,13 +523,16 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     const newBox = document.createElement('div');
     newBox.className = 'ytsm-new';
     const newLabel = document.createElement('div');
-    newLabel.className = 'ytsm-item t';
+    newLabel.className = 'ytsm-item lbl';
     newLabel.textContent = '+ Create new category';
-    const newRow2 = document.createElement('div');
-    newRow2.className = 'row2';
+    const row1 = document.createElement('div');
+    row1.className = 'row1';
     const nameIn = document.createElement('input');
     nameIn.type = 'text';
     nameIn.placeholder = 'Category name';
+    row1.appendChild(nameIn);
+    const row2 = document.createElement('div');
+    row2.className = 'row2';
     const typeSel = document.createElement('select');
     for (const t of ['inclusive', 'exclusive']) {
       const o = document.createElement('option');
@@ -301,11 +541,12 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       typeSel.appendChild(o);
     }
     const createBtn = document.createElement('button');
+    createBtn.className = 'ytsm-create';
     createBtn.textContent = 'Create';
     const err = document.createElement('div');
     err.className = 'ytsm-err';
-    newRow2.append(nameIn, typeSel, createBtn);
-    newBox.append(newLabel, newRow2, err);
+    row2.append(typeSel, createBtn);
+    newBox.append(newLabel, row1, row2, err);
     menu.appendChild(newBox);
 
     // re-render from FRESH storage data every time; never trust the cache
@@ -321,15 +562,15 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
         const row = document.createElement('div');
         row.classList.add('ytsm-item');
         row.classList.toggle('on', isMember);
+        const ck = document.createElement('span');
+        ck.className = 'ytsm-check' + (isMember ? ' on' : '');
+        ck.textContent = '✓';
         const nm = document.createElement('span');
         nm.textContent = c.name;
         const ty = document.createElement('span');
         ty.className = 'ytsm-type';
         ty.textContent = c.type === 'exclusive' ? 'exclusive' : 'inclusive';
-        const ck = document.createElement('span');
-        ck.className = 'ytsm-check' + (isMember ? ' on' : '');
-        ck.textContent = '✓';
-        row.append(nm, ty, ck);
+        row.append(ck, nm, ty);
         row.addEventListener('click', async () => {
           const dd = await YTSM.load();
           const cc = dd.categories.find((x) => x.id === c.id);
@@ -348,7 +589,7 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       }
     }
 
-    search.addEventListener('input', () => void renderList(search.value));
+    search.addEventListener('input', () => renderList(search.value));
     newLabel.addEventListener('click', () => {
       newBox.classList.toggle('open');
       if (newBox.classList.contains('open')) nameIn.focus();
@@ -392,31 +633,33 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     };
   }
 
-  // observer activity path: debounce ~200ms so YouTube's render churn doesn't
-  // trigger a scan every animation frame
-  function scheduleBreathing() {
+  // ---------- lifecycle ----------
+
+  // SPA navigation: reset page state and rescan
+  window.addEventListener('yt-navigate-finish', () => {
+    closeMenu();
+    chanPromise = null;
+    tries = 0;
+    scheduleScan();
+  });
+  window.addEventListener('yt-page-data-updated', () => {
+    chanPromise = null;
+    tries = 0;
+    scheduleScan();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) scheduleScan();
+  });
+
+  // always-on (debounced) DOM watcher: catches late-rendered subscribe
+  // buttons and YouTube's constant re-renders without missing any
+  new MutationObserver(() => {
     if (breatheTimer) return;
     breatheTimer = setTimeout(() => {
       breatheTimer = 0;
       scheduleScan();
-    }, 200);
-  }
-
-  // SPA navigation (works for initial loads too; YouTube fires this on first paint)
-  window.addEventListener('yt-navigate-finish', () => {
-    teardown(false);
-    scanTries = 0;
-    scheduleScan();
-  });
-  // some flows only emit the older event
-  window.addEventListener('yt-page-data-updated', () => {
-    scanTries = 0;
-    scheduleScan();
-  });
-  // if a rescan was skipped while hidden, resume when visible
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) scheduleScan();
-  });
+    }, 250);
+  }).observe(document.documentElement, { childList: true, subtree: true });
 
   scheduleScan();
 })();

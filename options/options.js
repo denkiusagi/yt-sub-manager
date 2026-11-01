@@ -3,9 +3,7 @@
 // Manager UI state
 const state = { q: '' };
 
-const $ = (sel) => document.querySelector(sel);
 const byId = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 init();
 
@@ -274,7 +272,6 @@ async function addChannelFromForm(e) {
       }
     });
     byId('chanUrl').value = '';
-    state.q = state.q; // keep filter
     render();
   } catch (err) {
     msg.textContent = String(err.message || err);

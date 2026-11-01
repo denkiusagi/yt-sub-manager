@@ -67,7 +67,13 @@ html[dark] #${BAR_ID} .title{color:#f1f1f1}
       hookObserver();
       hookNav();
       YTSM.onChange(() => {
-        renderChips();
+        // drop stale selection if the category was deleted in the manager UI
+        if (mode && !YTSM.data.categories.some((c) => c.id === mode)) {
+          mode = null;
+          renderChips();
+        } else {
+          renderChips();
+        }
         scheduleApply(60);
       });
     });
@@ -267,7 +273,8 @@ html[dark] #${BAR_ID} .title{color:#f1f1f1}
     }
     if (!ordered || !ordered.length) return;
 
-    const first = items()[0];
+    // template should be a real feed item, not one of our injected clones
+    const first = [...items()].find((n) => !n.hasAttribute(INJ_ATTR));
     const container = first?.parentElement;
     if (!container) return;
 
