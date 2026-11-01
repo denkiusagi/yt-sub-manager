@@ -1,0 +1,85 @@
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: canvas;
+  color: canvastext;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  background: canvas;
+  border-bottom: 1px solid color-mix(in srgb, canvastext 14%, transparent);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+h1 { font-size: 17px; margin: 0; }
+h2 { font-size: 14px; margin: 22px 0 10px; display: flex; align-items: center; gap: 10px; }
+.spacer { flex: 1; }
+input[type=text], select {
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, canvastext 25%, transparent);
+  border-radius: 8px;
+  background: canvas;
+  color: canvastext;
+  font: inherit;
+}
+#search { width: 260px; }
+main { padding: 4px 20px 60px; max-width: 980px; margin: 0 auto; }
+button {
+  padding: 7px 12px;
+  border: 1px solid color-mix(in srgb, canvastext 25%, transparent);
+  border-radius: 8px;
+  background: canvas;
+  color: canvastext;
+  cursor: pointer;
+  font: inherit;
+}
+button:hover { border-color: color-mix(in srgb, canvastext 45%, transparent); }
+button.primary { background: CanvasText; color: Canvas; border-color: transparent; }
+button.danger { color: #d33; }
+.list { display: flex; flex-direction: column; gap: 10px; }
+
+.card {
+  border: 1px solid color-mix(in srgb, canvastext 16%, transparent);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, canvastext 3%, canvas);
+}
+.cat-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cat-head .name { flex: 1; min-width: 120px; font-weight: 600; }
+.badge {
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, canvastext 30%, transparent);
+  text-transform: uppercase;
+  letter-spacing: .5px;
+}
+.badge.exclusive { color: #d33; }
+.badge.inclusive { color: #2a7; }
+.count { opacity: .6; font-size: 12px; }
+.members { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.members .empty { opacity: .5; font-size: 12px; }
+.chan-row { display: flex; align-items: center; gap: 10px; }
+.chan-row img { width: 28px; height: 28px; border-radius: 50%; background: #8884; object-fit: cover; }
+.chan-row .nm { flex: 1; min-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chan-row .nm a { color: inherit; text-decoration: none; font-weight: 500; }
+.chan-row .nm a:hover { text-decoration: underline; }
+.chan-row .meta { opacity: .55; font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chan-row label.sub { display: flex; gap: 6px; align-items: center; font-size: 12px; opacity: .8; cursor: pointer; }
+.cats-cell { display: flex; gap: 4px; align-items: center; max-width: 260px; flex-wrap: wrap; }
+.cat-chip {
+  font-size: 11px; padding: 2px 8px; border-radius: 9px;
+  background: color-mix(in srgb, canvastext 10%, canvas);
+  cursor: pointer; user-select: none;
+}
+.cat-chip.on { background: CanvasText; color: Canvas; }
+#addChanForm { display: flex; gap: 8px; }
+#addChanForm input { flex: 1; }
+.msg { font-size: 12px; min-height: 18px; padding-top: 4px; color: #d33; }
+.empty-note { opacity: .5; padding: 12px 2px; }

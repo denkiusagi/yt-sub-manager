@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YT Sub Manager</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <header>
+    <h1>YT Sub Manager</h1>
+    <input id="search" type="text" placeholder="Search categories or channels...">
+    <div class="spacer"></div>
+    <button id="exportBtn" title="Export data as JSON">Export</button>
+    <button id="importBtn" title="Import data from a JSON export">Import</button>
+    <input type="file" id="importFile" accept="application/json" hidden>
+  </header>
+
+  <main>
+    <section>
+      <h2>Categories <button id="addCat" class="primary">+ New category</button></h2>
+      <div id="catsList" class="list"></div>
+    </section>
+
+    <section>
+      <h2>Channels</h2>
+      <div>
+        <form id="addChanForm">
+          <input id="chanUrl" type="text" placeholder="Paste channel URL (youtube.com/@handle or /channel/UC...)&#10;or leave empty while browsing — channels are added from the page's category button">
+          <button class="primary" type="submit">Add</button>
+        </form>
+        <div id="addMsg" class="msg"></div>
+      </div>
+      <div id="chansList" class="list"></div>
+    </section>
+  </main>
+
+  <script src="../content/common.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>
