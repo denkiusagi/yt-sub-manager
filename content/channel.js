@@ -4,6 +4,9 @@
 // subscribe button and opens the category-assignment menu.
 
 (() => {
+  // YouTube Music uses a completely different UI; nothing to mount there
+  if (location.hostname.startsWith('music.')) return;
+
   const BTN_ID = 'ytsm-catbtn';
   const BTN_CLS = 'ytsm-btn';
   const HOST_ID = 'ytsm-menuhost';
@@ -53,7 +56,11 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     'yt-subscribe-button-view-model',
     '#subscribe-button',
     'ytd-watch-metadata #subscribe-button',
-    '#owner #subscribe-button'
+    'yt-watch-metadata #subscribe-button',
+    'yt-video-owner-view-model #subscribe-button',
+    '#owner #subscribe-button',
+    'ytd-reel-player-overlay-renderer ytd-subscribe-button-renderer',
+    'ytd-shorts ytd-subscribe-button-renderer'
   ];
 
   function isChannelPath() {
@@ -103,6 +110,30 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       }
     }
     return null;
+  }
+
+  // Does this page expose anything we could anchor to at all? Used to avoid
+  // alarming diagnostics on pages that simply have no subscribe UI (own
+  // channel, Shorts of a subscribed channel, etc.).
+  function hasSubscribeAffordance() {
+    const mast = document.querySelector('ytd-masthead');
+    for (const sel of SUBSCRIBE_SELECTORS) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (!(mast && mast.contains(el))) return true;
+      }
+    }
+    for (const sel of BELL_SELS) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (!(mast && mast.contains(el))) return true;
+      }
+    }
+    for (const b of document.querySelectorAll('button, [role="button"]')) {
+      if (mast && mast.contains(b)) continue;
+      const t = (b.textContent || '').trim();
+      const a = b.getAttribute('aria-label') || '';
+      if (/subscribe/i.test(t) || /subscribe/i.test(a)) return true;
+    }
+    return false;
   }
 
   function isSubscribeBtn(b) {
@@ -358,7 +389,12 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
 
     if (!container) {
       if (tries < 60) {
-        if (tries === 59) dumpDiagnostics(); // one console dump if we never mount
+        if (tries === 59) {
+          // Only worth a warning when the page actually has a subscribe/bell
+          // somewhere; otherwise this is a page with nothing to mount on.
+          if (hasSubscribeAffordance()) dumpDiagnostics();
+          else console.debug('[YT Sub Manager] no subscribe button or notification bell on this page — nothing to mount:', location.href);
+        }
         tries++;
         retryScan();
       }
@@ -469,6 +505,8 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       info.ownerRow = ['ytd-video-owner-renderer', 'yt-video-owner-view-model', '#owner']
         .map((sel) => sel + ' x' + document.querySelectorAll(sel).length);
       info.mounted = document.getElementById(BTN_ID) != null;
+      info.hint = 'Subscribe/bell elements exist on this page but none could be anchored to. ' +
+        'Please report this URL with the object above.';
       console.warn('[YT Sub Manager] could not mount the category button — diagnostics:', info);
     } catch (err) { console.warn('[YT Sub Manager] diagnostic error', err); }
   }

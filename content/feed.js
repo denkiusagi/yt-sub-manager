@@ -11,7 +11,7 @@
   const BAR_ID = 'ytsm-feedbar';
   const HIDE_ATTR = 'ytsm-hidden';
   const INJ_ATTR = 'ytsm-inj';
-  const ITEM_Q = 'ytd-grid-video-renderer, ytd-rich-item-renderer, ytd-video-renderer';
+  const ITEM_Q = 'ytd-grid-video-renderer, ytd-rich-item-renderer, ytd-video-renderer, yt-lockup-view-model';
   const RSS_TTL = 5 * 60 * 1000;
   const INJ_CAP = 45;
 
@@ -27,6 +27,8 @@ html[dark] #${BAR_ID} .yb.on{background:#f1f1f1;color:#0f0f0f}
 #${BAR_ID} .yb .t{font-size:9px;text-transform:uppercase;letter-spacing:.5px;opacity:.7}
 #${BAR_ID} .title{font:600 13px Roboto,Arial,sans-serif;color:var(--yt-spec-text-primary,#0f0f0f)}
 html[dark] #${BAR_ID} .title{color:#f1f1f1}
+#${BAR_ID} .note{font:12px Roboto,Arial,sans-serif;color:var(--yt-spec-text-secondary,#606060)}
+html[dark] #${BAR_ID} .note{color:#aaa}
 [${INJ_ATTR}]{opacity:.75}
 [${HIDE_ATTR}]{display:none!important}
 `;
@@ -37,6 +39,7 @@ html[dark] #${BAR_ID} .title{color:#f1f1f1}
   let applying = false;
   let queued = false;
   let hookTries = 0;
+  let diagWarned = false;
 
   const clones = new Map();   // videoId -> injected node
   const rssCache = new Map(); // realChannelId -> { t, vids }
@@ -85,6 +88,7 @@ html[dark] #${BAR_ID} .title{color:#f1f1f1}
       clones.clear();
       bar?.remove();
       bar = null;
+      diagWarned = false;
       if (location.pathname === '/feed/subscriptions') {
         ensureBar();
         hookObserver();
@@ -142,6 +146,7 @@ html[dark] #${BAR_ID} .title{color:#f1f1f1}
       }
       b.addEventListener('click', () => {
         mode = mode === id ? null : id;
+        diagWarned = false;
         renderChips();
         scheduleApply(0);
       });
@@ -152,31 +157,123 @@ html[dark] #${BAR_ID} .title{color:#f1f1f1}
     for (const c of d.categories) {
       chip(c.id, c.name, c.type === 'exclusive' ? 'excl' : 'incl');
     }
+    const note = document.createElement('span');
+    note.className = 'note';
+    bar.appendChild(note);
   }
 
   // ---------- feed scanning / filtering ----------
 
   function items() {
-    return document.querySelectorAll(`ytd-browse[page-subtype="subscriptions"] ${ITEM_Q}`);
+    const list = document.querySelectorAll(
+      `ytd-browse[page-subtype="subscriptions"] ${ITEM_Q}`);
+    // a lockup nested inside a rich item is part of that item; handle it once
+    return [...list].filter((el) => {
+      const wrap = el.closest('ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-video-renderer');
+      return !wrap || wrap === el;
+    });
   }
 
-  function resolveChan(item) {
-    const d = YTSM.data;
-    const recs = Object.values(d.channels);
-    const aid = item.querySelector('a[href*="/channel/UC"]');
-    if (aid) {
-      const m = aid.getAttribute('href').match(/(UC[\w-]{22})/);
-      const rec = m && d.channels[m[1]];
+  // Channel identity on the current feed layout: yt-lockup-view-model renders
+  // the channel name as a plain span (no link, no ytd-channel-name), so name
+  // matching is the primary path; links are still used when present.
+  const WATCH_HREF = /\/watch\?/;
+  const BLANK_RE = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+  const SEG_SPLIT = /\s*[•·・|]\s*/;
+
+  function normName(s) {
+    return (s || '').replace(BLANK_RE, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  function normHandle(s) {
+    return (s || '').replace(BLANK_RE, '').replace(/^@/, '').trim().toLowerCase();
+  }
+
+  function handleOf(rec) {
+    return normHandle(rec.handle || (rec.id && rec.id.startsWith('@') ? rec.id : ''));
+  }
+
+  // lookup maps rebuilt on every apply (data may have changed)
+  function chanIndex(d) {
+    const byId = new Map();
+    const byHandle = new Map();
+    const byName = new Map();
+    for (const rec of Object.values(d.channels)) {
+      byId.set(rec.id, rec);
+      const h = handleOf(rec);
+      if (h) byHandle.set(h, rec);
+      const n = normName(rec.name);
+      if (n && !byName.has(n)) byName.set(n, rec);
+    }
+    return { byId, byHandle, byName };
+  }
+
+  function catMemberSets(d, cat) {
+    const ids = new Set(cat.channels);
+    const handles = new Set();
+    const names = new Set();
+    for (const cid of cat.channels) {
+      const ch = d.channels[cid];
+      if (!ch) continue;
+      const h = handleOf(ch);
+      if (h) handles.add(h);
+      const n = normName(ch.name);
+      if (n) names.add(n);
+    }
+    return { ids, handles, names };
+  }
+
+  function inCat(m, rec) {
+    if (m.ids.has(rec.id)) return true;
+    const h = handleOf(rec);
+    if (h && m.handles.has(h)) return true;
+    const n = normName(rec.name);
+    return !!n && m.names.has(n);
+  }
+
+  function nameCandidates(item) {
+    const out = new Set();
+    const push = (s) => { const n = normName(s); if (n) out.add(n); };
+    const cn = item.querySelector('ytd-channel-name, #channel-name');
+    if (cn) push(cn.textContent);
+    // new lockup metadata rows: channel name / "views • age" / short "chan • views"
+    for (const row of item.querySelectorAll(
+      'yt-content-metadata-view-model div[role="group"], yt-content-metadata-view-model > div')) {
+      for (const part of (row.textContent || '').split(SEG_SPLIT)) push(part);
+    }
+    return out;
+  }
+
+  function resolveChan(item, idx) {
+    // 1) direct channel-id links
+    for (const a of item.querySelectorAll('a[href*="/channel/UC"]')) {
+      const m = (a.getAttribute('href') || '').match(/(UC[\w-]{22})/);
+      const rec = m && idx.byId.get(m[1]);
       if (rec) return rec;
     }
-    const ha = item.querySelector('a[href^="/@"]');
-    if (ha) {
-      const h = ha.getAttribute('href').match(/(@[^/?#]+)/);
-      const rec = h && recs.find((c) => c.handle === h[1]);
+    // 2) handle links
+    for (const a of item.querySelectorAll(
+      'a[href^="/@"], a[href*="youtube.com/@"], a[href^="/c/"], a[href*="youtube.com/c/"], a[href^="/user/"]')) {
+      const m = (a.getAttribute('href') || '').match(/\/(?:@|c\/|user\/)([^/?#]+)/);
+      const rec = m && idx.byHandle.get(normHandle(m[1]));
       if (rec) return rec;
     }
-    const nm = item.querySelector('ytd-channel-name')?.textContent?.trim().toLowerCase();
-    if (nm) return recs.find((c) => (c.name || '').toLowerCase() === nm) || null;
+    // 3) channel name text (new layout has no channel link at all)
+    for (const cand of nameCandidates(item)) {
+      const rec = idx.byName.get(cand);
+      if (rec) return rec;
+    }
+    // 4) avatar label "<localized prefix> <channel name>" — suffix match
+    if (idx.byName.size) {
+      for (const el of item.querySelectorAll(
+        'yt-avatar-shape [aria-label], yt-decorated-avatar-view-model [aria-label], #avatar-link[aria-label]')) {
+        const label = normName(el.getAttribute('aria-label'));
+        if (!label) continue;
+        for (const [name, rec] of idx.byName) {
+          if (label === name || label.endsWith(' ' + name)) return rec;
+        }
+      }
+    }
     return null;
   }
 
@@ -194,22 +291,36 @@ html[dark] #${BAR_ID} .title{color:#f1f1f1}
     applying = true; // suppress observer-triggered re-entry while we mutate DOM
     try {
       const d = YTSM.data;
+      const idx = chanIndex(d);
       const seen = new Set();
+      const cat = mode ? d.categories.find((c) => c.id === mode) : null;
+      const member = cat ? catMemberSets(d, cat) : null;
+      let total = 0;
+      let shown = 0;
       for (const item of items()) {
+        total++;
         // injected clones are tagged with the managed channel id
         let rec = null;
         const taggedId = item.getAttribute('ytsm-chan');
         if (taggedId) rec = d.channels[taggedId] || null;
-        if (!rec) rec = resolveChan(item);
+        if (!rec) rec = resolveChan(item, idx);
         let keep = true;
         if (rec) seen.add(rec.id);
-        if (mode === null) {
+        if (!cat) {
           keep = !rec || !YTSM.isExcluded(rec.id);
         } else {
-          const cat = d.categories.find((c) => c.id === mode);
-          keep = !!rec && !!cat && cat.channels.includes(rec.id);
+          keep = !!rec && !!member && inCat(member, rec);
         }
+        if (keep) shown++;
         setShown(item, keep);
+      }
+      const note = bar?.querySelector('.note');
+      if (note) note.textContent = cat && total > 0 && shown === 0 ? 'No videos in this category' : '';
+      if (cat && total > 0 && shown === 0 && !seen.size && !diagWarned) {
+        diagWarned = true;
+        const first = [...items()].find((n) => !n.hasAttribute(INJ_ATTR));
+        console.warn('[YT Sub Manager] category filter matched 0 of', total,
+          'feed items — sample item HTML:', first?.outerHTML?.slice(0, 3000));
       }
       await syncClones(seen);
     } finally {
@@ -307,41 +418,66 @@ html[dark] #${BAR_ID} .title{color:#f1f1f1}
     node.setAttribute('ytsm-chan', v.yc || '');
     node.style.display = '';
 
-    const watch = '/watch?v=' + v.id;
-    for (const a of node.querySelectorAll('a')) {
-      const href = a.getAttribute('href') || '';
-      if (href.startsWith('/watch') || a.closest('ytd-thumbnail, #thumbnail')) {
-        a.setAttribute('href', watch);
-      }
+    const watch = 'https://www.youtube.com/watch?v=' + v.id;
+    for (const a of node.querySelectorAll('a[href]')) {
+      if (WATCH_HREF.test(a.getAttribute('href') || '')) a.setAttribute('href', watch);
     }
-    const titleEl = node.querySelector('#video-title');
+    // title: old rich-grid (#video-title) and new lockup (ytLockupMetadataViewModelTitle)
+    const titleEl = node.querySelector(
+      'a#video-title, #video-title, a.ytLockupMetadataViewModelTitle, h3 a[href*="/watch"]');
     if (titleEl) {
       titleEl.textContent = v.title;
+      titleEl.setAttribute('title', v.title);
+      if (titleEl.hasAttribute('aria-label')) titleEl.setAttribute('aria-label', v.title);
       const ta = titleEl.closest('a');
-      if (ta) ta.setAttribute('href', watch);
+      if (ta && ta !== titleEl) ta.setAttribute('href', watch);
     }
-    const img = node.querySelector('img');
-    if (img && v.thumb) {
+    for (const h of node.querySelectorAll('h3[title], h3[aria-label]')) {
+      h.setAttribute('title', v.title);
+      h.setAttribute('aria-label', v.title);
+    }
+    // thumbnail: ytd-thumbnail (old) or yt-thumbnail-view-model img (new)
+    const img = node.querySelector('yt-thumbnail-view-model img, ytd-thumbnail img, img');
+    if (img) {
       img.removeAttribute('srcset');
-      img.setAttribute('src', v.thumb);
+      if (v.thumb) img.setAttribute('src', v.thumb);
+      img.setAttribute('alt', '');
     }
-    const chEl = node.querySelector('ytd-channel-name');
+    // channel name: ytd-channel-name (old) or first metadata row span (new)
+    const chEl = node.querySelector('ytd-channel-name, #channel-name');
     if (chEl) {
       const label = chEl.querySelector('a, yt-formatted-string') || chEl;
       label.textContent = v.author || '';
       const ca = chEl.querySelector('a');
       if (ca) ca.removeAttribute('href');
+    } else {
+      const row = node.querySelector('yt-content-metadata-view-model div[role="group"]');
+      const span = row?.querySelector('span[role="text"]');
+      if (span) span.textContent = v.author || '';
     }
+    // views/age line: #metadata-line (old) or second metadata row (new)
     const meta = node.querySelector('#metadata-line');
     if (meta) {
       meta.textContent = '';
       const s = document.createElement('span');
       s.textContent = v.age;
       meta.appendChild(s);
+    } else {
+      const rows = node.querySelectorAll('yt-content-metadata-view-model div[role="group"]');
+      const metaRow = rows[1];
+      if (metaRow) {
+        for (const s of [...metaRow.querySelectorAll('span[role="text"]')]) s.remove();
+        const s = document.createElement('span');
+        s.setAttribute('role', 'text');
+        s.textContent = v.age;
+        metaRow.appendChild(s);
+      }
     }
     for (const bad of node.querySelectorAll(
       '#badges, ytd-badge-supported-renderer, #progress, #hover-overlays, ' +
-      'ytd-thumbnail-overlay-time-status-renderer, ytd-thumbnail-overlay-resume-playback-renderer'
+      'ytd-thumbnail-overlay-time-status-renderer, ytd-thumbnail-overlay-resume-playback-renderer, ' +
+      'yt-thumbnail-bottom-overlay-view-model, yt-thumbnail-badge-view-model, ' +
+      'ytLockupMetadataViewModelMenuButton, #menu, ytd-menu-renderer'
     )) bad.remove();
     node.setAttribute('aria-label', v.title);
     return node;
