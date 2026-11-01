@@ -1,6 +1,6 @@
 'use strict';
 
-const STORE_KEY = 'ytsm_data_v1';
+const STORE_KEY = 'ytsm_data_v2';
 
 function defaultData() {
   return { categories: [], channels: {} };

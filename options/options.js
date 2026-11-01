@@ -22,6 +22,12 @@ async function init() {
   byId('exportBtn').addEventListener('click', exportData);
   byId('importBtn').addEventListener('click', () => byId('importFile').click());
   byId('importFile').addEventListener('change', importData);
+  byId('resetBtn').addEventListener('click', async () => {
+    if (!confirm('Delete ALL categories and channels stored by the extension?')) return;
+    await chrome.storage.local.set({ [YTSM.STORE_KEY]: { categories: [], channels: {} } });
+    await YTSM.load(true);
+    render();
+  });
   YTSM.onChange(async () => {
     await YTSM.load(true);
     render();

@@ -8,18 +8,41 @@
 // }
 
 const YTSM = (() => {
-  const STORE_KEY = 'ytsm_data_v1';
-  let data = null; // in-memory cache; refreshed from storage + change events
+  const STORE_KEY = 'ytsm_data_v2';
+  let data = null; // in-memory cache; always hydrated after first load
   const listeners = [];
+
+  function hydrate(raw) {
+    raw = raw && typeof raw === 'object' ? raw : {};
+    data = {
+      categories: (Array.isArray(raw.categories) ? raw.categories : [])
+        .filter((c) => c && typeof c === 'object' && c.id && typeof c.name === 'string')
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          type: c.type === 'exclusive' ? 'exclusive' : 'inclusive',
+          channels: Array.isArray(c.channels) ? c.channels.filter((x) => typeof x === 'string') : []
+        })),
+      channels: {}
+    };
+    if (raw.channels && typeof raw.channels === 'object') {
+      for (const [id, ch] of Object.entries(raw.channels)) {
+        if (!ch || typeof ch !== 'object') continue;
+        data.channels[id] = {
+          id,
+          name: typeof ch.name === 'string' ? ch.name : id,
+          handle: typeof ch.handle === 'string' ? ch.handle : null,
+          thumb: typeof ch.thumb === 'string' ? ch.thumb : null,
+          subbed: !!ch.subbed
+        };
+      }
+    }
+  }
 
   async function load(force = false) {
     if (data && !force) return data;
     const res = await chrome.storage.local.get(STORE_KEY);
-    const raw = res[STORE_KEY];
-    data = {
-      categories: Array.isArray(raw?.categories) ? raw.categories : [],
-      channels: raw?.channels && typeof raw.channels === 'object' ? raw.channels : {}
-    };
+    hydrate(res[STORE_KEY]);
     return data;
   }
 
@@ -40,11 +63,12 @@ const YTSM = (() => {
     listeners.push(listener);
   }
 
+  // NOTE: storage.onChanged also fires for our own writes; the cache is kept
+  // valid at all times so no reader can ever observe `null`.
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes[STORE_KEY]) return;
-    data = null; // external write (options page, other tab) -> refresh cache lazily
-    const external = load(true);
-    for (const l of listeners) l(external);
+    hydrate(changes[STORE_KEY].newValue);
+    for (const l of listeners) l();
   });
 
   const uid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -85,18 +109,13 @@ const YTSM = (() => {
       const i = cat.channels.indexOf(channelId);
       if (i === -1) {
         cat.channels.push(channelId);
-        if (!d.channels[channelId]) d.channels[channelId] = putChannelDefaults(d, channelId);
+        if (!d.channels[channelId]) {
+          d.channels[channelId] = { id: channelId, name: channelId, handle: null, thumb: null, subbed: false };
+        }
       } else {
         cat.channels.splice(i, 1);
       }
     });
-  }
-
-  function putChannelDefaults(d, channelId) {
-    return (
-      d.channels[channelId] ||
-      { id: channelId, name: channelId, handle: null, thumb: null, subbed: false }
-    );
   }
 
   async function createCategory(name, type) {

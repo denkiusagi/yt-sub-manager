@@ -1,10 +1,11 @@
 'use strict';
 
-// Channel pages: injects a category icon next to the subscribe/bell button and
-// opens a category-assignment menu (search + list + create new).
+// Channel pages: injects a category icon to the LEFT of the subscribe button
+// and opens a category-assignment menu (search + list + create new).
 
 (() => {
   const BTN_ID = 'ytsm-catbtn';
+  const BTN_CLS = 'ytsm-btn';
   const HOST_ID = 'ytsm-menuhost';
   const CSS_ID = 'ytsm-css';
 
@@ -14,13 +15,14 @@
 
   const CSS = `
 .ytsm-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:36px;
-  margin-inline-start:8px;background:transparent;border:1px solid #0000001f;border-radius:18px;
-  cursor:pointer;color:var(--yt-spec-text-primary,#0f0f0f);vertical-align:middle;padding:0;flex:none}
+  margin:0 8px 0 0;background:transparent;border:1px solid #0000001f;border-radius:18px;
+  cursor:pointer;color:var(--yt-spec-text-primary,#0f0f0f);vertical-align:middle;padding:0;flex:none;
+  align-self:center}
 html[dark] .ytsm-btn,.ytsm-dark .ytsm-btn{color:#f1f1f1;border-color:#ffffff1f}
 .ytsm-btn:hover{background:#0000000d}
 .ytsm-dark.ytsm-btn:hover{background:#ffffff0d}
 .ytsm-menu{min-width:280px;max-height:360px;overflow-y:auto;overflow-x:hidden;
-  background:var(--surface-1,#fff);color:var(--yt-spec-text-primary,#0f0f0f);border-radius:12px;
+  background:var(--yt-spec-menu-background,#fff);color:var(--yt-spec-text-primary,#0f0f0f);border-radius:12px;
   box-shadow:0 4px 18px #00000038,0 0 0 1px #0000001a;font:13px/1.45 Roboto,Arial,sans-serif;padding:8px 0;
   box-sizing:border-box}
 html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box-shadow:0 4px 18px #0009,0 0 0 1px #ffffff1a}
@@ -46,10 +48,15 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     'yt-subscribe-button-view-model',
     '#subscribe-button'
   ];
+  const SEL_ALL = SUBSCRIBE_SELECTORS.join(', ');
 
-  const mountedIn = new WeakSet();
+  let btnEl = null;      // currently mounted button (any page state)
   let menuHost = null;
-  let channel = null; // { id, name, handle, thumb, subbed }
+  let channel = null;    // { id, name, handle, thumb, subbed }
+  let scanPending = false;
+  let scanTries = 0;
+  let domObserver = null;
+  let breatheTimer = 0;
 
   // ---------- helpers ----------
 
@@ -146,7 +153,7 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     if (!id && !handle) return null;
     const realId = id || (handle ? await resolveHandle(handle) : null);
     return {
-      id: realId || handle, // fall back to handle as pseudo-id (feed script uses stored handles too)
+      id: realId || handle, // pseudo-id (handle) is fine; feed script stores handle mappings too
       name: channelName(),
       handle: handle,
       thumb: channelThumb(),
@@ -161,34 +168,56 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     scanPending = true;
     requestAnimationFrame(scan);
   }
-  let scanPending = false;
-  let scanTries = 0;
 
   function scan() {
     scanPending = false;
-    if (document.hidden) return; // pause work in background tabs
+    if (document.hidden) return; // resume via visibilitychange
     injectCss();
 
     const onChannel =
       pathId() || pathHandle() ||
-      document.querySelector('ytd-subscribe-button-renderer, yt-subscribe-button-view-model') != null;
+      document.querySelector(SEL_ALL) != null;
 
-    if (!onChannel) { teardown(); return; }
-
-    let container = null;
-    for (const sel of SUBSCRIBE_SELECTORS) {
-      const el = document.querySelector(sel);
-      if (el && (el.offsetWidth || el.offsetHeight)) { container = el; break; }
-    }
-    if (!container) {
-      if (scanTries++ < 600) scheduleScan(); // stop scanning after ~10s idle
+    if (!onChannel) {
+      if (domObserver) { domObserver.disconnect(); domObserver = null; }
+      teardown(false);
       return;
     }
-    if (mountedIn.has(container)) return;
+
+    // observe while on channel/watch pages so late-rendered headers are caught
+    if (!domObserver) {
+      domObserver = new MutationObserver(scheduleBreathing);
+      domObserver.observe(document.body, { childList: true, subtree: true });
+    }
+
+    // pick the first visible subscribe container
+    let container = null;
+    for (const sel of SUBSCRIBE_SELECTORS) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (el.offsetWidth || el.offsetHeight || el.getClientRects().length) { container = el; break; }
+      }
+      if (container) break;
+    }
+    if (!container) {
+      if (scanTries++ < 900) scheduleScan(); // keep polling until it renders (~15s)
+      return;
+    }
+    scanTries = 0;
+
+    // never leave stale/duplicate buttons behind
+    for (const old of document.querySelectorAll('.' + BTN_CLS + ', #' + BTN_ID)) old.remove();
+
+    // insert to the LEFT of the actual visible subscribe button
+    let anchor = null;
+    for (const b of container.querySelectorAll('button')) {
+      if (b.offsetWidth || b.offsetHeight) { anchor = b; break; }
+    }
+    const parent = anchor ? anchor.parentElement : container;
+    const beforeNode = anchor || container.firstChild;
 
     const btn = document.createElement('button');
     btn.id = BTN_ID;
-    btn.className = 'ytsm-btn' + (isDark() ? ' ytsm-dark' : '');
+    btn.className = BTN_CLS + (isDark() ? ' ytsm-dark' : '');
     btn.title = 'Manage categories for this channel';
     btn.setAttribute('aria-label', 'YT Sub Manager categories');
     btn.innerHTML = ICON;
@@ -197,19 +226,19 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       e.stopPropagation();
       openMenu(btn);
     });
-    container.appendChild(btn);
-    mountedIn.add(container);
+    parent.insertBefore(btn, beforeNode);
+    btnEl = btn;
   }
 
-  function teardown() {
+  function teardown(removeObserver) {
+    btnEl?.remove();
     document.getElementById(BTN_ID)?.remove();
-    menuHost?.remove();
-    menuHost = null;
-    mountedIn.clear();
+    document.querySelectorAll('.' + BTN_CLS).forEach((b) => b.remove());
+    btnEl = null;
+    closeMenu();
     channel = null;
+    if (removeObserver && domObserver) { domObserver.disconnect(); domObserver = null; }
   }
-
-  // ---------- menu (shadow DOM) ----------
 
   function closeMenu() {
     if (!menuHost) return;
@@ -217,6 +246,8 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     if (menuHost.__off) menuHost.__off();
     menuHost = null;
   }
+
+  // ---------- menu (shadow DOM) ----------
 
   async function openMenu(btn) {
     closeMenu();
@@ -232,8 +263,8 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     menuHost = document.createElement('div');
     menuHost.id = HOST_ID;
     menuHost.style.cssText = 'position:absolute;top:' + (r.bottom + scrollY + 6) + 'px;left:' +
-      (r.right + scrollX) + 'px;width:0;height:0;z-index:220000';
-    (document.documentElement).appendChild(menuHost);
+      (r.left + scrollX) + 'px;width:0;height:0;z-index:220000';
+    document.documentElement.appendChild(menuHost);
     const shadow = menuHost.attachShadow({ mode: 'open' });
     const css = document.createElement('style');
     css.textContent = CSS;
@@ -249,10 +280,14 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     menu.appendChild(search);
 
     const listEl = document.createElement('div');
+    listEl.textContent = 'Loading...';
     menu.appendChild(listEl);
 
     const newBox = document.createElement('div');
     newBox.className = 'ytsm-new';
+    const newLabel = document.createElement('div');
+    newLabel.className = 'ytsm-item t';
+    newLabel.textContent = '+ Create new category';
     const newRow2 = document.createElement('div');
     newRow2.className = 'row2';
     const nameIn = document.createElement('input');
@@ -270,37 +305,36 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     const err = document.createElement('div');
     err.className = 'ytsm-err';
     newRow2.append(nameIn, typeSel, createBtn);
-    newBox.append(newRow2, err);
+    newBox.append(newLabel, newRow2, err);
     menu.appendChild(newBox);
 
-    const exitNew = document.createElement('div');
-    exitNew.className = 'ytsm-item t';
-    exitNew.textContent = '+ Create new category';
-    newBox.insertBefore(exitNew, newRow2);
-
-    renderList(search.value);
-
-    function renderList(filter) {
+    // re-render from FRESH storage data every time; never trust the cache
+    async function renderList(filter) {
+      const d = await YTSM.load();
       listEl.textContent = '';
       const f = (filter || '').trim().toLowerCase();
       let shown = 0;
-      for (const c of YTSM.data.categories) {
-        if (f && !c.name.toLowerCase().includes(f)) continue;
+      for (const c of d.categories) {
+        if (f && !(c.name || '').toLowerCase().includes(f)) continue;
         shown++;
+        const isMember = c.channels.includes(channel.id);
         const row = document.createElement('div');
         row.classList.add('ytsm-item');
-        row.classList.toggle('on', c.channels.includes(channel.id));
+        row.classList.toggle('on', isMember);
         const nm = document.createElement('span');
         nm.textContent = c.name;
         const ty = document.createElement('span');
         ty.className = 'ytsm-type';
         ty.textContent = c.type === 'exclusive' ? 'exclusive' : 'inclusive';
         const ck = document.createElement('span');
-        ck.className = 'ytsm-check' + (c.channels.includes(channel.id) ? ' on' : '');
+        ck.className = 'ytsm-check' + (isMember ? ' on' : '');
         ck.textContent = '✓';
         row.append(nm, ty, ck);
         row.addEventListener('click', async () => {
-          if (!c.channels.includes(channel.id)) await YTSM.ensureChannel(channel);
+          const dd = await YTSM.load();
+          const cc = dd.categories.find((x) => x.id === c.id);
+          if (!cc) { renderList(filter); return; }
+          if (!cc.channels.includes(channel.id)) await YTSM.ensureChannel(channel);
           await YTSM.toggleCategory(channel.id, c.id);
           renderList(search.value);
         });
@@ -314,8 +348,8 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       }
     }
 
-    search.addEventListener('input', () => renderList(search.value));
-    exitNew.addEventListener('click', () => {
+    search.addEventListener('input', () => void renderList(search.value));
+    newLabel.addEventListener('click', () => {
       newBox.classList.toggle('open');
       if (newBox.classList.contains('open')) nameIn.focus();
     });
@@ -327,7 +361,7 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       const name = nameIn.value.trim();
       if (!name) { err.textContent = 'Enter a name.'; return; }
       const d = await YTSM.load();
-      if (d.categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+      if (d.categories.some((c) => (c.name || '').toLowerCase() === name.toLowerCase())) {
         err.textContent = 'Category already exists.';
         return;
       }
@@ -339,7 +373,7 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       newBox.classList.remove('open');
       renderList(search.value);
     });
-
+    renderList('');
     setTimeout(() => search.focus(), 0);
 
     // close on outside click / Escape
@@ -358,19 +392,31 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     };
   }
 
-  // re-scan when navigating across pages (SPA events) and on DOM growth
-  document.addEventListener('yt-navigate-finish', () => {
-    teardown();
-    scanTries = 0;
-    scheduleScan();
-  });
-  new MutationObserver(scheduleBreathing).observe(document.body, { childList: true, subtree: true });
-  let breatheTimer = 0;
+  // observer activity path: debounce ~200ms so YouTube's render churn doesn't
+  // trigger a scan every animation frame
   function scheduleBreathing() {
     if (breatheTimer) return;
     breatheTimer = setTimeout(() => {
       breatheTimer = 0;
       scheduleScan();
-    }, 300);
+    }, 200);
   }
+
+  // SPA navigation (works for initial loads too; YouTube fires this on first paint)
+  window.addEventListener('yt-navigate-finish', () => {
+    teardown(false);
+    scanTries = 0;
+    scheduleScan();
+  });
+  // some flows only emit the older event
+  window.addEventListener('yt-page-data-updated', () => {
+    scanTries = 0;
+    scheduleScan();
+  });
+  // if a rescan was skipped while hidden, resume when visible
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) scheduleScan();
+  });
+
+  scheduleScan();
 })();
