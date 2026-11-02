@@ -140,7 +140,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     hookTries = 0;
     ensureBar();
     if (!observer) {
-      observer = new MutationObserver(() => {
+      observer = new MutationObserver((muts) => {
         // YouTube can swap the whole browse element on some reloads; re-hook
         if (!root.isConnected) {
           observer.disconnect();
@@ -148,11 +148,60 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
           hookObserver();
           return;
         }
-        scheduleApply(120);
+        // Timestamps/views updates are childList mutations too; ignore them
+        // instead of re-running the whole filter (that made the grid flicker).
+        if (!hasFeedItems(muts)) return;
+        // Classify freshly appended cards synchronously (before the browser
+        // paints) so filtered-out videos never flash into view.
+        classifyAdded(muts);
+        scheduleApply(160);
       });
       observer.observe(root, { childList: true, subtree: true });
     }
     scheduleApply(60);
+  }
+
+  function hasFeedItems(muts) {
+    for (const m of muts) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.matches?.(ITEM_Q) || n.querySelector?.(ITEM_Q)) return true;
+      }
+      for (const n of m.removedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.matches?.(ITEM_Q) || n.querySelector?.(ITEM_Q)) return true;
+      }
+    }
+    return false;
+  }
+
+  // apply the current category to newly inserted items before paint
+  function classifyAdded(muts) {
+    if (!mode) return; // "All" mode does not filter by category
+    const d = YTSM.data;
+    if (!d) return;
+    const idx = chanIndex(d);
+    const cat = d.categories.find((c) => c.id === mode);
+    if (!cat) return;
+    const member = catMemberSets(d, cat);
+    const seen = new Set();
+    let budget = 200; // never stall the page on a huge batch; apply() follows
+    for (const m of muts) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        const els = [
+          ...(n.matches?.(ITEM_Q) ? [n] : []),
+          ...(n.querySelectorAll?.(ITEM_Q) || [])
+        ];
+        for (const el of els) {
+          if (budget-- < 0) return;
+          if (seen.has(el) || el.hasAttribute(INJ_ATTR)) continue;
+          seen.add(el);
+          const rec = resolveChan(el, idx);
+          setShown(el, !!rec && !!member && inCat(member, rec));
+        }
+      }
+    }
   }
 
   // ---------- bar UI ----------
@@ -904,24 +953,32 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     // so cards older than everything loaded must still go before it.
     const boundary = container.querySelector(':scope > ytd-continuation-item-renderer');
 
-    function nextAnchor(el) {
-      let n = el.nextElementSibling;
-      while (n && n.hasAttribute(INJ_ATTR)) n = n.nextElementSibling;
-      if (n && (n.matches(ITEM_Q) || n === boundary)) return n;
-      return null;
-    }
-
+    // Move only the cards that are not already in their target spot. Rewriting
+    // every card on each continuation pass makes the whole grid repaint and is
+    // what caused the visible flash while loading more videos.
+    const baseRef = (c) => refs.get(c) || boundary || null;
+    // cards that share an anchor stack newest-first, so their desired next
+    // sibling is the following card rather than the anchor itself
+    const desired = (i) => {
+      const after = baseRef(nodes[i]);
+      const next = nodes[i + 1];
+      return next && baseRef(next) === after ? next : after;
+    };
+    // a card that is not attached yet also has no next sibling, so an
+    // 'append at the end' target must also verify the parent
+    const placed = (c, target) => c.parentElement === container && c.nextElementSibling === target;
     const current = [...container.children].filter((el) => el.hasAttribute(INJ_ATTR));
-    let need = nodes.length !== current.length || nodes.some((c, i) => current[i] !== c);
-    if (!need) {
-      for (const c of nodes) {
-        if (nextAnchor(c) !== (refs.get(c) || boundary || null)) { need = true; break; }
+    let inPlace = nodes.length === current.length;
+    if (inPlace) {
+      for (let i = 0; i < nodes.length; i++) {
+        if (!placed(nodes[i], desired(i))) { inPlace = false; break; }
       }
     }
-    if (!need) return;
-
-    for (const c of nodes) {
-      const ref = refs.get(c) || boundary || null;
+    if (inPlace) return;
+    for (let i = 0; i < nodes.length; i++) {
+      const c = nodes[i];
+      if (placed(c, desired(i))) continue;
+      const ref = baseRef(c);
       if (ref) container.insertBefore(c, ref);
       else container.appendChild(c);
     }
