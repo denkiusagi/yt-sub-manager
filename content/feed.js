@@ -29,6 +29,7 @@ html[dark] #${BAR_ID} .yb.on{background:#f1f1f1;color:#0f0f0f}
 html[dark] #${BAR_ID} .title{color:#f1f1f1}
 #${BAR_ID} .note{font:12px Roboto,Arial,sans-serif;color:var(--yt-spec-text-secondary,#606060)}
 html[dark] #${BAR_ID} .note{color:#aaa}
+#${BAR_ID} .diag{font:11px Roboto,Arial,sans-serif;color:var(--yt-spec-text-secondary,#909090);opacity:.8;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 [${HIDE_ATTR}]{display:none!important}
 /* injected cards: built by us (not YouTube Polymer), so continuation loads
    cannot re-render/empty them */
@@ -203,6 +204,9 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     const note = document.createElement('span');
     note.className = 'note';
     bar.appendChild(note);
+    const diag = document.createElement('span');
+    diag.className = 'diag';
+    bar.appendChild(diag);
   }
 
   // ---------- feed scanning / filtering ----------
@@ -233,8 +237,29 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     return v.replace(BLANK_RE, '').replace(/^@/, '').trim().toLowerCase();
   }
 
+  // fetch that cannot hang forever (a stuck request would block every
+  // following apply pass, so injected cards would never appear)
+  function fetchT(url, opts, ms) {
+    if (typeof AbortController !== 'function') return fetch(url, opts);
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), ms || 10000);
+    return fetch(url, { ...(opts || {}), signal: ac.signal }).finally(() => clearTimeout(t));
+  }
+
   function handleOf(rec) {
     return normHandle(rec.handle || (rec.id && rec.id.startsWith('@') ? rec.id : ''));
+  }
+
+  // collect a capture group from a global regex (fresh RegExp per call: pass a
+  // literal so concurrent uses cannot share lastIndex)
+  function matchAll(s, re, group) {
+    const out = new Set();
+    let m;
+    while ((m = re.exec(s))) {
+      if (!m[0].length) { re.lastIndex++; continue; }
+      out.add(group == null ? m[0] : m[group]);
+    }
+    return out;
   }
 
   // lookup maps rebuilt on every apply (data may have changed)
@@ -345,6 +370,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       const idx = chanIndex(d);
       const matched = new Set();  // managed channels already present in the feed
       const gridRecs = new Set();// managed channels with videos in the main grid
+      const mainHandles = new Set();// raw handles of channels shown in the main grid
       const feedVids = new Set(); // video ids already shown natively
       const cat = mode ? d.categories.find((c) => c.id === mode) : null;
       const member = cat ? catMemberSets(d, cat) : null;
@@ -360,6 +386,13 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
         if (taggedId) rec = d.channels[taggedId] || null;
         if (!rec) rec = resolveChan(item, idx);
         let keep = true;
+        if (!taggedId && !item.closest('ytd-rich-section-renderer')) {
+          // identity of the channel itself, independent of whether the record
+          // resolves: main-grid presence means the user is subscribed
+          const a = item.querySelector('a[href*="/@"], a[href*="youtube.com/@"]');
+          const hm = a && (a.getAttribute('href') || '').match(/\/@([^/?#]+)/);
+          if (hm) mainHandles.add(normHandle(hm[1]));
+        }
         if (rec && !taggedId) {
           matched.add(rec.id);
           // only main-grid items are actual subscriptions; shelf rows are
@@ -383,7 +416,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
           'feed items — sample item HTML:', first?.outerHTML?.slice(0, 3000));
       }
       try {
-        await syncClones(feedVids, gridRecs);
+        await syncClones(feedVids, gridRecs, mainHandles);
         updateNote(total, shown, cat);
       } catch (err) {
         console.warn('[YT Sub Manager] video injection failed:', err);
@@ -445,20 +478,43 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     if (liveSubsP) return liveSubsP;
     liveSubsP = (async () => {
       try {
-        const res = await fetch('https://www.youtube.com/feed/channels', { credentials: 'same-origin' });
-        if (!res.ok) return null;
+        // never let a hung request block the whole apply pass
+        const ac = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ac ? setTimeout(() => ac.abort(), 8000) : null;
+        let res;
+        try {
+          res = await fetch('https://www.youtube.com/feed/channels',
+            ac ? { credentials: 'same-origin', signal: ac.signal } : { credentials: 'same-origin' });
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        if (!res.ok) {
+          console.info('[YT Sub Manager] subscription list unavailable: HTTP ' + res.status);
+          return null;
+        }
         const html = await res.text();
-        const ids = new Set();
-        const idRe = /(UC[\w-]{22})/g;
-        let m;
-        while ((m = idRe.exec(html))) ids.add(m[1]);
-        const handles = new Set();
-        const hRe = /\/(@[\w%.-]{2,})/g;
-        while ((m = hRe.exec(html))) handles.add(normHandle(m[1]));
+        // Prefer only ids/handles that sit next to a subscribed:true flag: on
+        // the "all subscriptions" page every subscribed tile carries it, while
+        // the loose scan can also pick up ids from recommendations/sidebars and
+        // then wrongly suppress genuinely non-subscribed channels.
+        const strictIds = matchAll(html, /"(?:channelId|externalId)"\s*:\s*"(UC[\w-]{22})"[\s\S]{0,1500}?"subscribed"\s*:\s*true/g, 1);
+        const strictHandles = [...matchAll(html, /\/(@[\w%.-]{2,})"[\s\S]{0,1500}?"subscribed"\s*:\s*true/g, 1)]
+          .map(normHandle);
+        let ids = strictIds;
+        let handles = new Set(strictHandles);
+        let strict = true;
+        if (ids.size + handles.size < 3) {
+          strict = false;
+          ids = matchAll(html, /(UC[\w-]{22})/g, 1);
+          handles = new Set([...matchAll(html, /\/(@[\w%.-]{2,})/g, 1)].map(normHandle));
+        }
+        console.info('[YT Sub Manager] subscription list: ' + ids.size + ' ids, ' +
+          handles.size + ' handles' + (strict ? ' (strict)' : ' (loose)'));
         if (ids.size + handles.size < 3) return null; // signed-out or unexpected page
-        liveSubs = { t: Date.now(), ids, handles };
+        liveSubs = { t: Date.now(), ids, handles, strict };
         return liveSubs;
-      } catch (_) {
+      } catch (err) {
+        console.info('[YT Sub Manager] subscription list unavailable:', String((err && err.message) || err));
         return null;
       } finally {
         liveSubsP = null;
@@ -468,19 +524,48 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
   }
 
   // persist the live subscription truth so the options page and channel
-  // script stop acting on stale flags
+  // script stop acting on stale flags. Only a high-confidence (strict) parse
+  // is allowed to overwrite stored flags: a loose scan can pick up ids from
+  // recommendations, and "healing" one of those would suppress the channel
+  // forever.
   function healSubs(subs) {
+    if (!subs || !subs.strict) return;
     if (subsHealedAt === subs.t) return;
     subsHealedAt = subs.t;
     YTSM.update((d) => {
       for (const rec of Object.values(d.channels)) {
         const h = handleOf(rec);
         const live = subs.ids.has(rec.id) || !!(h && subs.handles.has(h));
-        if (live) rec.subbed = true;
-        // only mark absent when the page format lets us join confidently
-        else if (subs.ids.size >= 3 || (h && subs.handles.size >= 3)) rec.subbed = false;
+        if (live) {
+          rec.subbed = true;
+          rec.subbedSrc = 'live';
+        } else {
+          rec.subbed = false;
+          rec.subbedSrc = 'live';
+        }
       }
     }).catch(() => {});
+  }
+
+  function setDiag(text, title) {
+    const el = bar?.querySelector('.diag');
+    if (!el) return;
+    el.textContent = text || '';
+    if (title) el.title = title;
+    else el.removeAttribute('title');
+  }
+
+  function reasonSummary(stats) {
+    if (!stats.length) return 'no channels in this category';
+    const parts = [];
+    for (const s of stats.slice(0, 4)) {
+      const r = s.why
+        || (s.resolved ? (s.rss ? 'already in feed' : 'no RSS videos') : 'channel id unresolved')
+        || (s.err ? 'error: ' + s.err : 'no videos');
+      parts.push((s.name || s.id) + ': ' + r);
+    }
+    if (stats.length > 4) parts.push('+' + (stats.length - 4) + ' more');
+    return 'nothing injected — ' + parts.join('; ');
   }
 
   // Records created from a bare /channel/URL have no handle and a name that is
@@ -498,7 +583,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
         const target = rec.id.startsWith('UC') ? 'https://www.youtube.com/channel/' + rec.id
           : (rec.handle ? 'https://www.youtube.com/' + rec.handle : null);
         if (target) {
-          const res = await fetch(target, { credentials: 'omit' });
+          const res = await fetchT(target, { credentials: 'omit' }, 10000);
           if (res.ok) {
             const html = await res.text();
             const handleM = html.match(/"canonicalBaseUrl"\s*:\s*"\/(@[^"]+)"/);
@@ -531,31 +616,49 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     return p;
   }
 
-  async function syncClones(feedVids, gridRecs) {
+  async function syncClones(feedVids, gridRecs, mainHandles) {
     const d = YTSM.data;
     const cat = mode ? d.categories.find((c) => c.id === mode) : null;
-    if (!cat) { placeClones(null); return; }
+    if (!cat) { placeClones(null); setDiag(''); return; }
 
     const subs = await liveSubscribed();
     if (subs) healSubs(subs);
+
+    // Records created from a bare /channel/URL have no handle and a name that
+    // is just the raw id, so their own main-grid videos cannot be recognised
+    // (filter hides them, injector would duplicate the channel). Resolve them
+    // before deciding anything.
+    await Promise.all(cat.channels.map((cid) => {
+      const rec = d.channels[cid];
+      return rec ? enrichRecord(rec) : null;
+    }));
 
     const stats = [];
     const reqs = [];
     for (const cid of cat.channels) {
       const rec = d.channels[cid];
       const st = { id: cid, name: rec?.name, storedSubbed: !!rec?.subbed, liveSubbed: null,
-        gridNative: false, resolved: false, rss: 0, injected: 0, err: null };
+        gridNative: false, resolved: false, rss: 0, injected: 0, err: null, why: null };
       stats.push(st);
-      if (!rec) continue;
-      enrichRecord(rec); // fill missing handle/name/thumb (async, persisted)
+      if (!rec) { st.why = 'missing record'; continue; }
       const h = handleOf(rec);
       st.liveSubbed = subs ? subs.ids.has(rec.id) || !!(h && subs.handles.has(h)) : null;
-      st.gridNative = gridRecs.has(rec.id);
-      // Skip a channel when we can tell it is actually subscribed: its own
-      // videos are already flowing in the main grid, or the authoritative
-      // subscription list says so. The stored flag is only a fallback when
-      // no live signal is available at all.
-      if (st.gridNative || st.liveSubbed === true || (subs == null && rec.subbed)) continue;
+      // Main-grid presence: its own videos are already flowing in the feed, so
+      // the user is subscribed. This is a local, trustworthy signal that works
+      // even when the subscription page is unavailable.
+      st.gridNative = gridRecs.has(rec.id) || !!(h && mainHandles.has(h));
+      if (st.gridNative) { st.why = 'videos in main grid'; continue; }
+      // Only a strict parse of the subscriptions page may suppress injection;
+      // a loose scan can list ids that merely appear on that page.
+      if (subs && subs.strict && st.liveSubbed === true) {
+        st.why = 'on live subscription list'; continue;
+      }
+      // Stored flags default to false for records added by URL and were
+      // healed with unreliable data in the past, so only trust one that a live
+      // check actually confirmed (subbedSrc).
+      if (subs == null && rec.subbed && rec.subbedSrc) {
+        st.why = 'verified stored flag (live list unavailable)'; continue;
+      }
       reqs.push(
         Promise.all([realChannelId(rec), channelAvatar(rec)])
           .then(([rid, thumb]) => {
@@ -601,13 +704,25 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       const st = stats.find((s) => s.id === v.yc);
       if (st) st.injected++;
     }
+    for (const s of stats) {
+      if (!s.why && s.rss > 0 && s.injected === 0) s.why = 'already in feed';
+    }
     if (!injWarned) {
       injWarned = true;
-      console.info('[YT Sub Manager] injection for "' + cat.name + '":',
-        stats.map((s) => ({
+      console.info('[YT Sub Manager] injection for "' + cat.name + '":', {
+        liveList: subs ? subs.ids.size + ' ids, ' + subs.handles.size + ' handles' +
+          (subs.strict ? ' (strict)' : ' (loose)') : 'unavailable',
+        channels: stats.map((s) => ({
           channel: s.name || s.id, storedSubbed: s.storedSubbed, liveSubbed: s.liveSubbed,
-          gridNative: s.gridNative, resolved: s.resolved, rss: s.rss, injected: s.injected, err: s.err
-        })));
+          gridNative: s.gridNative, resolved: s.resolved, rss: s.rss, injected: s.injected,
+          skipped: s.why, err: s.err
+        }))
+      });
+    }
+    if (orderedVideos.length) {
+      setDiag('injected ' + orderedVideos.length, JSON.stringify(stats));
+    } else {
+      setDiag(reasonSummary(stats), JSON.stringify(stats));
     }
     orderedVideos.sort((a, b) => b.pub - a.pub);
     placeClones(orderedVideos.slice(0, INJ_CAP));
@@ -853,9 +968,12 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       if (rec.handle && map[rec.handle]) return map[rec.handle];
       if (rec.handle) {
         try {
-          const res = await fetch('https://www.youtube.com/' + rec.handle, { credentials: 'omit' });
+          const res = await fetchT('https://www.youtube.com/' + rec.handle, { credentials: 'omit' }, 10000);
           if (res.ok) {
-            const m = (await res.text()).match(/"externalId"\s*:\s*"(UC[\w-]{22})"/);
+            const html = await res.text();
+            const m = html.match(/"externalId"\s*:\s*"(UC[\w-]{22})"/) ||
+              html.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/channel\/(UC[\w-]{22})"/) ||
+              html.match(/"browseId"\s*:\s*"(UC[\w-]{22})"/);
             if (m) return m[1];
           }
         } catch (_) { /* ignore */ }
@@ -876,7 +994,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
   async function fetchFeed(cid) {
     const c = rssCache.get(cid);
     if (c && Date.now() - c.t < RSS_TTL) return c.vids;
-    const res = await fetch('https://www.youtube.com/feeds/videos.xml?channel_id=' + cid, { credentials: 'omit' });
+    const res = await fetchT('https://www.youtube.com/feeds/videos.xml?channel_id=' + cid, { credentials: 'omit' }, 10000);
     if (!res.ok) throw new Error('rss ' + res.status);
     const vids = parseRss(await res.text());
     rssCache.set(cid, { t: Date.now(), vids });

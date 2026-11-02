@@ -33,7 +33,10 @@ const YTSM = (() => {
           name: typeof ch.name === 'string' ? ch.name : id,
           handle: typeof ch.handle === 'string' ? ch.handle : null,
           thumb: typeof ch.thumb === 'string' ? ch.thumb : null,
-          subbed: !!ch.subbed
+          subbed: !!ch.subbed,
+          // where the flag came from: only 'channel'/'live' readings are
+          // trustworthy enough to suppress RSS injection
+          ...(typeof ch.subbedSrc === 'string' ? { subbedSrc: ch.subbedSrc } : {})
         };
       }
     }
@@ -83,13 +86,18 @@ const YTSM = (() => {
     );
   }
 
-  async function ensureChannel({ id, name, handle, thumb, subbed }) {
+  async function ensureChannel({ id, name, handle, thumb, subbed, subbedSrc }) {
     await update((d) => {
       const ch = (d.channels[id] = d.channels[id] || { id, subbed: false });
       ch.name = name || ch.name || id;
       ch.handle = handle ?? ch.handle ?? null;
       ch.thumb = thumb || ch.thumb || null;
-      if (subbed !== undefined) ch.subbed = !!subbed;
+      if (subbed !== undefined) {
+        ch.subbed = !!subbed;
+        // remember how trustworthy this flag is: only channel-page and live
+        // readings may be used to suppress RSS injection later
+        ch.subbedSrc = subbedSrc || 'channel';
+      }
     });
   }
 
