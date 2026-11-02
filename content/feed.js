@@ -8,6 +8,7 @@
   const ITEM_Q = 'ytd-grid-video-renderer, ytd-rich-item-renderer, ytd-video-renderer, yt-lockup-view-model';
   const HASH_RE = /^#ytsm-cat=(.+)$/;
   const RSS_TTL = 5 * 60 * 1000;
+  const PAGE_TTL = 15 * 60 * 1000;
   const SEEN_KEY = 'ytsm_seen_v1';
   const HIDE_Q = 'ytd-two-column-browse-results-renderer, ytd-playlist-sidebar-renderer, ' +
     'ytd-playlist-header-renderer, ytd-settings-sidebar-renderer, #survey, #metadata, #footer';
@@ -1001,7 +1002,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
 
   function fetchChannelPageVideos(rec, force) {
     const c = pageVidsCache.get(rec.id);
-    if (!force && c && Date.now() - c.t < RSS_TTL) return Promise.resolve(c.vids);
+    if (!force && c && Date.now() - c.t < PAGE_TTL) return Promise.resolve(c.vids);
     return (async () => {
       const urls = [];
       const h = recHandle(rec);
