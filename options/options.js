@@ -175,7 +175,7 @@ function chanRow(ch, { inCat = null, showSub = true } = {}) {
     row.appendChild(catsCell);
 
     const sub = el('label', 'sub');
-    sub.title = 'Subscribed on YouTube? Subscribed channels in exclusive categories get hidden from your normal subscriptions feed; unsubscribed ones get their latest videos injected when you open their category.';
+    sub.title = 'Subscribed on YouTube? Subscribed channels in exclusive categories get hidden from your normal subscriptions feed. Category pages show the latest videos from their channels, including ones you are not subscribed to.';
     const cb = el('input');
     cb.type = 'checkbox';
     cb.checked = !!ch.subbed;

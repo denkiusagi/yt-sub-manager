@@ -34,8 +34,7 @@ const YTSM = (() => {
           handle: typeof ch.handle === 'string' ? ch.handle : null,
           thumb: typeof ch.thumb === 'string' ? ch.thumb : null,
           subbed: !!ch.subbed,
-          // where the flag came from: only 'channel'/'live' readings are
-          // trustworthy enough to suppress RSS injection
+          // provenance of the subscription flag (channel page, options, live)
           ...(typeof ch.subbedSrc === 'string' ? { subbedSrc: ch.subbedSrc } : {})
         };
       }
@@ -94,8 +93,6 @@ const YTSM = (() => {
       ch.thumb = thumb || ch.thumb || null;
       if (subbed !== undefined) {
         ch.subbed = !!subbed;
-        // remember how trustworthy this flag is: only channel-page and live
-        // readings may be used to suppress RSS injection later
         ch.subbedSrc = subbedSrc || 'channel';
       }
     });

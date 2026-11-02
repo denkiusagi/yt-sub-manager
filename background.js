@@ -15,3 +15,7 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg && msg.type === 'ytsm:open-options') chrome.runtime.openOptionsPage();
+});
