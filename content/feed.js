@@ -70,6 +70,8 @@ html[dark] .ytsm-card{color:#f1f1f1}
 .ytsm-card .ytsm-thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .ytsm-card .ytsm-new{position:absolute;top:8px;left:8px;z-index:1;background:#065fd4;color:#fff;
   font:600 10px/16px Roboto,Arial,sans-serif;letter-spacing:.4px;padding:2px 6px;border-radius:4px}
+.ytsm-card .ytsm-dur{position:absolute;right:6px;bottom:6px;z-index:1;padding:1px 4px;border-radius:4px;
+  background:rgba(0,0,0,.8);color:#fff;font:500 12px/18px Roboto,Arial,sans-serif;letter-spacing:.3px}
 .ytsm-card .ytsm-row{display:flex;width:100%;gap:12px;margin-top:12px;align-items:flex-start}
 .ytsm-card .ytsm-av{flex:none;width:36px;height:36px;border-radius:50%;overflow:hidden;
   background:#00000014;display:flex;align-items:center;justify-content:center;
@@ -958,12 +960,24 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       const img = l.contentImage && l.contentImage.thumbnailViewModel && l.contentImage.thumbnailViewModel.image;
       const sources = (img && img.sources) || [];
       const thumb = sources.length ? sources[sources.length - 1].url : null;
+      const overlays = (l.contentImage && l.contentImage.thumbnailViewModel &&
+        l.contentImage.thumbnailViewModel.overlays) || [];
+      let dur = '';
+      for (const o of overlays) {
+        const badges = o && o.thumbnailBottomOverlayViewModel && o.thumbnailBottomOverlayViewModel.badges;
+        for (const b of (badges || [])) {
+          const txt = b && b.thumbnailBadgeViewModel && b.thumbnailBadgeViewModel.text;
+          if (txt && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(txt)) { dur = txt; break; }
+        }
+        if (dur) break;
+      }
       out.push({
         id: l.contentId,
         title,
         thumb,
         pub,
         views,
+        dur,
         age: pub ? timeAgo(pub) : (ageText || 'recently')
       });
     }
@@ -1007,21 +1021,37 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     })();
   }
 
+  function mergeDurations(vids, pageVids) {
+    const byId = new Map();
+    for (const p of pageVids) if (p.dur) byId.set(p.id, p.dur);
+    for (const v of vids) if (!v.dur && byId.has(v.id)) v.dur = byId.get(v.id);
+  }
+
   async function loadChannelVideos(rec, force) {
+    const pageP = fetchChannelPageVideos(rec, force).then(
+      (vids) => ({ vids }),
+      (err) => ({ err })
+    );
     let rid = null;
     try { rid = await realChannelId(rec); } catch (_) { /* ignore */ }
     let rssErr = null;
     if (rid && Date.now() >= rssDownUntil) {
-      try { return await fetchFeed(rid, force); } catch (e) { rssErr = e; }
+      try {
+        const vids = await fetchFeed(rid, force);
+        const page = await Promise.race([pageP, sleep(3500).then(() => null)]);
+        if (page && page.vids) {
+          mergeDurations(vids, page.vids);
+          if (!vids.length && page.vids.length) return page.vids;
+        }
+        return vids;
+      } catch (e) { rssErr = e; }
     }
-    try {
-      return await fetchChannelPageVideos(rec, force);
-    } catch (e) {
-      const first = rid
-        ? (rssErr ? rssErr.message : 'feed skipped')
-        : 'channel id unresolved';
-      throw new Error(first + '; ' + (e.message || 'page failed'));
-    }
+    const page = await pageP;
+    if (page.vids) return page.vids;
+    const first = rid
+      ? (rssErr ? rssErr.message : 'feed skipped')
+      : 'channel id unresolved';
+    throw new Error(first + '; ' + ((page.err && page.err.message) || 'page failed'));
   }
 
   function enrichRecord(rec) {
@@ -1222,6 +1252,12 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     };
     img.src = `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/hq720.jpg`;
     thumb.appendChild(img);
+    if (v.dur) {
+      const dur = document.createElement('span');
+      dur.className = 'ytsm-dur';
+      dur.textContent = v.dur;
+      thumb.appendChild(dur);
+    }
     card.appendChild(thumb);
 
     const row = document.createElement('div');
