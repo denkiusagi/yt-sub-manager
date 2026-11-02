@@ -29,8 +29,32 @@ html[dark] #${BAR_ID} .yb.on{background:#f1f1f1;color:#0f0f0f}
 html[dark] #${BAR_ID} .title{color:#f1f1f1}
 #${BAR_ID} .note{font:12px Roboto,Arial,sans-serif;color:var(--yt-spec-text-secondary,#606060)}
 html[dark] #${BAR_ID} .note{color:#aaa}
-[${INJ_ATTR}]{opacity:.75}
 [${HIDE_ATTR}]{display:none!important}
+/* injected cards: built by us (not YouTube Polymer), so continuation loads
+   cannot re-render/empty them */
+.ytsm-card{box-sizing:border-box;min-width:0;flex:0 0 auto;display:flex;flex-direction:column;
+  align-items:flex-start;justify-content:center;position:relative;
+  width:calc(100%/var(--ytd-rich-grid-items-per-row,4) - var(--ytd-rich-grid-item-margin,16px));
+  margin-left:calc(var(--ytd-rich-grid-item-margin,16px)/2);
+  margin-right:calc(var(--ytd-rich-grid-item-margin,16px)/2);
+  margin-bottom:var(--ytd-rich-grid-row-margin,32px);
+  font-family:Roboto,Arial,sans-serif;color:var(--yt-spec-text-primary,#0f0f0f)}
+.ytsm-card .ytsm-thumb{position:relative;display:block;width:100%;aspect-ratio:16/9;border-radius:12px;
+  overflow:hidden;background:#00000014;opacity:1!important;filter:none!important}
+.ytsm-card .ytsm-thumb img{width:100%;height:100%;object-fit:cover;display:block;
+  opacity:1!important;filter:none!important;mix-blend-mode:normal}
+.ytsm-card .ytsm-row{display:flex;width:100%;gap:12px;margin-top:12px;align-items:flex-start}
+.ytsm-card .ytsm-av{flex:none;width:36px;height:36px;border-radius:50%;overflow:hidden;
+  background:#00000014;display:flex;align-items:center;justify-content:center;
+  font:600 15px Roboto,Arial,sans-serif;color:#606060;text-decoration:none}
+.ytsm-card .ytsm-av img{width:100%;height:100%;object-fit:cover}
+.ytsm-card .ytsm-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ytsm-card .ytsm-title{font:500 14px/20px Roboto,Arial,sans-serif;color:inherit;text-decoration:none;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ytsm-card .ytsm-sub{font:400 12px/18px Roboto,Arial,sans-serif;color:var(--yt-spec-text-secondary,#606060);
+  display:flex;flex-wrap:wrap;gap:4px}
+.ytsm-card .ytsm-sub a{color:inherit;text-decoration:none}
+html[dark] .ytsm-card .ytsm-sub{color:#aaa}
 `;
 
   let mode = null; // null = "All" (exclusive channels still hidden)
@@ -40,10 +64,18 @@ html[dark] #${BAR_ID} .note{color:#aaa}
   let queued = false;
   let hookTries = 0;
   let diagWarned = false;
+  let injWarned = false;
 
   const clones = new Map();   // videoId -> injected node
   const rssCache = new Map(); // realChannelId -> { t, vids }
   const realIdRes = new Map();// pseudo channel id -> Promise<realId|null>
+  const realIdFail = new Map();// pseudo channel id -> ts of last failed resolution
+  const avatarRes = new Map();// channel id -> Promise<avatar url|null>
+  const enrichRes = new Map();// channel id -> Promise (in-flight record enrichment)
+  const enrichFail = new Map();// channel id -> ts of last failed enrichment
+  let liveSubs = null;        // { t, ids:Set, handles:Set } | null
+  let liveSubsP = null;       // in-flight /feed/channels fetch
+  let subsHealedAt = 0;       // liveSubs.t already persisted to storage
 
   // ---------- boot ----------
 
@@ -86,6 +118,7 @@ html[dark] #${BAR_ID} .note{color:#aaa}
     window.addEventListener('yt-navigate-finish', () => {
       if (observer) { observer.disconnect(); observer = null; }
       clones.clear();
+      ageCache = new WeakMap();
       bar?.remove();
       bar = null;
       diagWarned = false;
@@ -106,7 +139,16 @@ html[dark] #${BAR_ID} .note{color:#aaa}
     hookTries = 0;
     ensureBar();
     if (!observer) {
-      observer = new MutationObserver(() => scheduleApply(120));
+      observer = new MutationObserver(() => {
+        // YouTube can swap the whole browse element on some reloads; re-hook
+        if (!root.isConnected) {
+          observer.disconnect();
+          observer = null;
+          hookObserver();
+          return;
+        }
+        scheduleApply(120);
+      });
       observer.observe(root, { childList: true, subtree: true });
     }
     scheduleApply(60);
@@ -131,7 +173,7 @@ html[dark] #${BAR_ID} .note{color:#aaa}
 
   function renderChips() {
     if (!bar) return;
-    for (const el of [...bar.querySelectorAll('button')]) el.remove();
+    for (const el of [...bar.querySelectorAll('button, .note')]) el.remove();
     const d = YTSM.data;
 
     const chip = (id, label, badge) => {
@@ -147,6 +189,7 @@ html[dark] #${BAR_ID} .note{color:#aaa}
       b.addEventListener('click', () => {
         mode = mode === id ? null : id;
         diagWarned = false;
+        injWarned = false;
         renderChips();
         scheduleApply(0);
       });
@@ -177,7 +220,6 @@ html[dark] #${BAR_ID} .note{color:#aaa}
   // Channel identity on the current feed layout: yt-lockup-view-model renders
   // the channel name as a plain span (no link, no ytd-channel-name), so name
   // matching is the primary path; links are still used when present.
-  const WATCH_HREF = /\/watch\?/;
   const BLANK_RE = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
   const SEG_SPLIT = /\s*[•·・|]\s*/;
 
@@ -186,7 +228,9 @@ html[dark] #${BAR_ID} .note{color:#aaa}
   }
 
   function normHandle(s) {
-    return (s || '').replace(BLANK_RE, '').replace(/^@/, '').trim().toLowerCase();
+    let v = s || '';
+    try { v = decodeURIComponent(v); } catch (_) { /* malformed escape: keep raw */ }
+    return v.replace(BLANK_RE, '').replace(/^@/, '').trim().toLowerCase();
   }
 
   function handleOf(rec) {
@@ -236,6 +280,13 @@ html[dark] #${BAR_ID} .note{color:#aaa}
     const push = (s) => { const n = normName(s); if (n) out.add(n); };
     const cn = item.querySelector('ytd-channel-name, #channel-name');
     if (cn) push(cn.textContent);
+    // channel link / plain channel span inside the metadata block
+    for (const el of item.querySelectorAll(
+      'yt-content-metadata-view-model a[href*="/@"], yt-content-metadata-view-model a[href*="/channel/"], ' +
+      'yt-content-metadata-view-model span.ytAttributedStringHost:not([role="text"]), ' +
+      '#channel-name a, ytd-channel-name a')) {
+      push(el.textContent);
+    }
     // new lockup metadata rows: channel name / "views • age" / short "chan • views"
     for (const row of item.querySelectorAll(
       'yt-content-metadata-view-model div[role="group"], yt-content-metadata-view-model > div')) {
@@ -292,20 +343,29 @@ html[dark] #${BAR_ID} .note{color:#aaa}
     try {
       const d = YTSM.data;
       const idx = chanIndex(d);
-      const seen = new Set();
+      const matched = new Set();  // managed channels already present in the feed
+      const gridRecs = new Set();// managed channels with videos in the main grid
+      const feedVids = new Set(); // video ids already shown natively
       const cat = mode ? d.categories.find((c) => c.id === mode) : null;
       const member = cat ? catMemberSets(d, cat) : null;
       let total = 0;
       let shown = 0;
       for (const item of items()) {
         total++;
-        // injected clones are tagged with the managed channel id
+        // injected cards are tagged with the managed channel id
         let rec = null;
         const taggedId = item.getAttribute('ytsm-chan');
+        const vid = taggedId ? null : nativeVideoId(item);
+        if (vid) feedVids.add(vid);
         if (taggedId) rec = d.channels[taggedId] || null;
         if (!rec) rec = resolveChan(item, idx);
         let keep = true;
-        if (rec) seen.add(rec.id);
+        if (rec && !taggedId) {
+          matched.add(rec.id);
+          // only main-grid items are actual subscriptions; shelf rows are
+          // recommendations ("Most relevant", "Shorts") and prove nothing
+          if (!item.closest('ytd-rich-section-renderer')) gridRecs.add(rec.id);
+        }
         if (!cat) {
           keep = !rec || !YTSM.isExcluded(rec.id);
         } else {
@@ -316,16 +376,50 @@ html[dark] #${BAR_ID} .note{color:#aaa}
       }
       const note = bar?.querySelector('.note');
       if (note) note.textContent = cat && total > 0 && shown === 0 ? 'No videos in this category' : '';
-      if (cat && total > 0 && shown === 0 && !seen.size && !diagWarned) {
+      if (cat && total > 0 && shown === 0 && !matched.size && !diagWarned) {
         diagWarned = true;
         const first = [...items()].find((n) => !n.hasAttribute(INJ_ATTR));
         console.warn('[YT Sub Manager] category filter matched 0 of', total,
           'feed items — sample item HTML:', first?.outerHTML?.slice(0, 3000));
       }
-      await syncClones(seen);
+      try {
+        await syncClones(feedVids, gridRecs);
+        updateNote(total, shown, cat);
+      } catch (err) {
+        console.warn('[YT Sub Manager] video injection failed:', err);
+      }
     } finally {
       applying = false;
     }
+  }
+
+  function updateNote(total, shown, cat) {
+    const note = bar?.querySelector('.note');
+    if (!note) return;
+    if (!cat) { note.textContent = ''; return; }
+    if (total > 0 && shown === 0) {
+      note.textContent = clones.size ? '' : 'No videos in this category';
+      return;
+    }
+    if (!clones.size) { note.textContent = ''; return; }
+    // injected videos are chronological, so older ones can sit at the very end
+    const container = feedContainer();
+    if (!container) { note.textContent = ''; return; }
+    const kids = [...container.children];
+    const pos = new Map(kids.map((el, i) => [el, i]));
+    let lastVisible = -1;
+    for (let i = 0; i < kids.length; i++) {
+      if (kids[i].matches(ITEM_Q) && !kids[i].hasAttribute(HIDE_ATTR)) lastVisible = i;
+    }
+    let below = 0;
+    if (lastVisible >= 0) {
+      for (const node of clones.values()) {
+        if ((pos.get(node) ?? -1) > lastVisible) below++;
+      }
+    }
+    note.textContent = below
+      ? below + ' older video' + (below === 1 ? '' : 's') + ' from non-subscribed channels below'
+      : '';
   }
 
   function setShown(item, keep) {
@@ -342,20 +436,154 @@ html[dark] #${BAR_ID} .note{color:#aaa}
 
   // ---------- RSS injection for managed (non-subscribed) channels ----------
 
-  async function syncClones(seen) {
+  // Authoritative subscription check: the "manage subscriptions" page lists
+  // every channel the user is subscribed to. Stored `subbed` flags go stale
+  // (records added by URL default to false and are only refreshed by visiting
+  // the channel page), so injection decisions prefer this live list.
+  function liveSubscribed() {
+    if (liveSubs && Date.now() - liveSubs.t < 10 * 60_000) return Promise.resolve(liveSubs);
+    if (liveSubsP) return liveSubsP;
+    liveSubsP = (async () => {
+      try {
+        const res = await fetch('https://www.youtube.com/feed/channels', { credentials: 'same-origin' });
+        if (!res.ok) return null;
+        const html = await res.text();
+        const ids = new Set();
+        const idRe = /(UC[\w-]{22})/g;
+        let m;
+        while ((m = idRe.exec(html))) ids.add(m[1]);
+        const handles = new Set();
+        const hRe = /\/(@[\w%.-]{2,})/g;
+        while ((m = hRe.exec(html))) handles.add(normHandle(m[1]));
+        if (ids.size + handles.size < 3) return null; // signed-out or unexpected page
+        liveSubs = { t: Date.now(), ids, handles };
+        return liveSubs;
+      } catch (_) {
+        return null;
+      } finally {
+        liveSubsP = null;
+      }
+    })();
+    return liveSubsP;
+  }
+
+  // persist the live subscription truth so the options page and channel
+  // script stop acting on stale flags
+  function healSubs(subs) {
+    if (subsHealedAt === subs.t) return;
+    subsHealedAt = subs.t;
+    YTSM.update((d) => {
+      for (const rec of Object.values(d.channels)) {
+        const h = handleOf(rec);
+        const live = subs.ids.has(rec.id) || !!(h && subs.handles.has(h));
+        if (live) rec.subbed = true;
+        // only mark absent when the page format lets us join confidently
+        else if (subs.ids.size >= 3 || (h && subs.handles.size >= 3)) rec.subbed = false;
+      }
+    }).catch(() => {});
+  }
+
+  // Records created from a bare /channel/URL have no handle and a name that is
+  // just the raw id. The category filter then cannot recognize the channel's
+  // own feed items (it hides them) while the injector duplicates the channel.
+  // Fill in handle/name/thumb from the channel page so both work.
+  function enrichRecord(rec) {
+    if (rec.handle && rec.name && rec.name !== rec.id) return Promise.resolve();
+    if (enrichRes.has(rec.id)) return enrichRes.get(rec.id);
+    const failAt = enrichFail.get(rec.id);
+    if (failAt && Date.now() - failAt < 60_000) return Promise.resolve();
+    const p = (async () => {
+      let learned = false;
+      try {
+        const target = rec.id.startsWith('UC') ? 'https://www.youtube.com/channel/' + rec.id
+          : (rec.handle ? 'https://www.youtube.com/' + rec.handle : null);
+        if (target) {
+          const res = await fetch(target, { credentials: 'omit' });
+          if (res.ok) {
+            const html = await res.text();
+            const handleM = html.match(/"canonicalBaseUrl"\s*:\s*"\/(@[^"]+)"/);
+            const nameM = html.match(/<meta property="og:title" content="([^"]*)"/);
+            const avM = html.match(/"avatar":\{"thumbnails":\[\{"url":"(https:\/\/yt3\.[^"]+)"/) ||
+              html.match(/<meta property="og:image" content="(https:\/\/yt3\.[^"]+)"/);
+            const handle = handleM ? handleM[1] : null;
+            const name = nameM ? nameM[1].replace(/ - YouTube$/, '') : null;
+            const thumb = avM ? avM[1] : null;
+            if (handle || name || thumb) {
+              learned = true;
+              if (handle && !rec.handle) rec.handle = handle;
+              if (name && (!rec.name || rec.name === rec.id)) rec.name = name;
+              if (thumb && !rec.thumb) rec.thumb = thumb;
+              await YTSM.update((d) => {
+                const r = d.channels[rec.id];
+                if (!r) return;
+                if (handle && !r.handle) r.handle = handle;
+                if (name && (!r.name || r.name === r.id)) r.name = name;
+                if (thumb && !r.thumb) r.thumb = thumb;
+              });
+            }
+          }
+        }
+      } catch (_) { /* ignore */ }
+      if (!learned) enrichFail.set(rec.id, Date.now());
+    })();
+    enrichRes.set(rec.id, p);
+    p.then(() => { enrichRes.delete(rec.id); });
+    return p;
+  }
+
+  async function syncClones(feedVids, gridRecs) {
     const d = YTSM.data;
     const cat = mode ? d.categories.find((c) => c.id === mode) : null;
     if (!cat) { placeClones(null); return; }
 
+    const subs = await liveSubscribed();
+    if (subs) healSubs(subs);
+
+    const stats = [];
     const reqs = [];
     for (const cid of cat.channels) {
       const rec = d.channels[cid];
-      if (!rec || rec.subbed || seen.has(rec.id)) continue; // subscribed ones are already in the feed
+      const st = { id: cid, name: rec?.name, storedSubbed: !!rec?.subbed, liveSubbed: null,
+        gridNative: false, resolved: false, rss: 0, injected: 0, err: null };
+      stats.push(st);
+      if (!rec) continue;
+      enrichRecord(rec); // fill missing handle/name/thumb (async, persisted)
+      const h = handleOf(rec);
+      st.liveSubbed = subs ? subs.ids.has(rec.id) || !!(h && subs.handles.has(h)) : null;
+      st.gridNative = gridRecs.has(rec.id);
+      // Skip a channel when we can tell it is actually subscribed: its own
+      // videos are already flowing in the main grid, or the authoritative
+      // subscription list says so. The stored flag is only a fallback when
+      // no live signal is available at all.
+      if (st.gridNative || st.liveSubbed === true || (subs == null && rec.subbed)) continue;
       reqs.push(
-        realChannelId(rec)
-          .then((rid) => (rid ? fetchFeed(rid) : null))
-          .then((vids) => (vids ? vids.map((v) => ({ ...v, yc: rec.id })) : null))
-          .catch(() => null)
+        Promise.all([realChannelId(rec), channelAvatar(rec)])
+          .then(([rid, thumb]) => {
+            st.resolved = !!rid;
+            return rid ? fetchFeed(rid).then((vids) => { st.rss = vids.length; return { vids, thumb }; }) : null;
+          })
+          .then((r) => {
+            if (!r || !r.vids) return null;
+            // a degenerate name can at least be filled from the RSS author
+            if (!rec.name || rec.name === rec.id) {
+              const author = r.vids.map((v) => v.author).find(Boolean);
+              if (author) {
+                rec.name = author;
+                YTSM.update((dt) => {
+                  const rr = dt.channels[rec.id];
+                  if (rr && (!rr.name || rr.name === rr.id)) rr.name = author;
+                }).catch(() => {});
+              }
+            }
+            return r.vids.map((v) => ({
+              ...v,
+              yc: rec.id,
+              chname: v.author || rec.name || '',
+              chhandle: rec.handle || (rec.id.startsWith('@') ? rec.id : null),
+              chthumb: r.thumb || rec.thumb || null
+            }));
+          })
+          .catch((err) => { st.err = String((err && err.message) || err); return null; })
       );
     }
     const lists = await Promise.all(reqs);
@@ -364,17 +592,162 @@ html[dark] #${BAR_ID} .note{color:#aaa}
     for (const vids of lists) {
       if (!vids) continue;
       for (const v of vids) {
-        if (wanted.has(v.id)) continue;
+        if (wanted.has(v.id) || feedVids.has(v.id)) continue;
         wanted.add(v.id);
         orderedVideos.push(v);
       }
+    }
+    for (const v of orderedVideos) {
+      const st = stats.find((s) => s.id === v.yc);
+      if (st) st.injected++;
+    }
+    if (!injWarned) {
+      injWarned = true;
+      console.info('[YT Sub Manager] injection for "' + cat.name + '":',
+        stats.map((s) => ({
+          channel: s.name || s.id, storedSubbed: s.storedSubbed, liveSubbed: s.liveSubbed,
+          gridNative: s.gridNative, resolved: s.resolved, rss: s.rss, injected: s.injected, err: s.err
+        })));
     }
     orderedVideos.sort((a, b) => b.pub - a.pub);
     placeClones(orderedVideos.slice(0, INJ_CAP));
   }
 
+  // ---------- injected cards ----------
+  // Our own DOM instead of clones of ytd-rich-item-renderer: YouTube's Polymer
+  // renderer re-renders its items on continuation and empties cloned internals.
+
+  let ageCache = new WeakMap();
+
+  // id of the video shown by a native card (watch links, or /shorts/ cards)
+  function nativeVideoId(el) {
+    const a = el.querySelector('a[href*="/watch?v="], a[href*="/shorts/"]');
+    const href = a?.getAttribute('href') || '';
+    let m = href.match(/[?&]v=([\w-]{5,})/);
+    if (m) return m[1];
+    m = href.match(/\/shorts\/([\w-]{5,})/);
+    return m ? m[1] : null;
+  }
+
+  function feedContainer() {
+    const grids = document.querySelectorAll(
+      'ytd-browse[page-subtype="subscriptions"] ytd-rich-grid-renderer');
+    for (const grid of grids) {
+      const c = grid.querySelector(':scope > #contents');
+      if (c && c.querySelector(ITEM_Q)) return c;
+    }
+    const first = items().find((n) => !n.hasAttribute(INJ_ATTR));
+    return first?.parentElement || null;
+  }
+
+  const AGE_MULT = { s: 1, m: 60, h: 3600, d: 86400, w: 604800, mo: 2592000, y: 31536000 };
+
+  // approximate age (seconds) of a native card from its "3 days ago" text;
+  // null when unknown (live badges, scheduled premieres, non-English UIs)
+  function nativeAgeSec(el) {
+    if (ageCache.has(el)) return ageCache.get(el);
+    let text = '';
+    const spans = el.querySelectorAll('yt-content-metadata-view-model span[role="text"]');
+    if (spans.length) {
+      // visible text is compact ("3d ago"); the aria-label has the full form
+      const last = spans[spans.length - 1];
+      text = (last.getAttribute('aria-label') || last.textContent || '').trim();
+    } else {
+      text = (el.querySelector('#metadata-line')?.textContent || '').trim();
+    }
+    let age = null;
+    if (/just now/i.test(text)) age = 0;
+    else if (/yesterday/i.test(text)) age = AGE_MULT.d;
+    else {
+      const m = text.match(/(\d+)\s*(seconds?|minutes?|hours?|days?|weeks?|months?|years?|mo|min|sec|s|m|h|d|w|y)\b/i);
+      if (m) {
+        const raw = m[2].toLowerCase();
+        const mult = raw.startsWith('mo') ? AGE_MULT.mo : AGE_MULT[raw[0]];
+        if (mult) age = Number(m[1]) * mult;
+      }
+    }
+    ageCache.set(el, age);
+    return age;
+  }
+
+  function videoAgeSec(v) {
+    return v.pub ? Math.max(0, (Date.now() - v.pub) / 1000) : null;
+  }
+
+  function buildCard(v) {
+    const card = document.createElement('div');
+    card.className = 'ytsm-card';
+    card.setAttribute(INJ_ATTR, '');
+    card.setAttribute('ytsm-chan', v.yc || '');
+
+    const watch = 'https://www.youtube.com/watch?v=' + encodeURIComponent(v.id);
+    const author = v.chname || v.author || '';
+    const chHref = v.chhandle ? 'https://www.youtube.com/' + v.chhandle
+      : (v.yc && String(v.yc).startsWith('UC') ? 'https://www.youtube.com/channel/' + v.yc : null);
+
+    const thumb = document.createElement('a');
+    thumb.className = 'ytsm-thumb';
+    thumb.href = watch;
+    thumb.setAttribute('aria-label', v.title);
+    const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = '';
+    const fallbackThumb = v.thumb || `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/hqdefault.jpg`;
+    img.onerror = () => {
+      img.onerror = null;
+      if (img.src !== fallbackThumb) img.src = fallbackThumb;
+    };
+    // RSS supplies hqdefault (4:3, lower resolution); YouTube's grid uses a
+    // 16:9 hq720 thumbnail. Fall back to the RSS URL when hq720 is unavailable.
+    img.src = `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/hq720.jpg`;
+    thumb.appendChild(img);
+    card.appendChild(thumb);
+
+    const row = document.createElement('div');
+    row.className = 'ytsm-row';
+
+    const av = document.createElement(chHref ? 'a' : 'div');
+    av.className = 'ytsm-av';
+    if (chHref) av.href = chHref;
+    if (v.chthumb) {
+      const ai = document.createElement('img');
+      ai.loading = 'lazy';
+      ai.alt = '';
+      ai.src = v.chthumb;
+      av.appendChild(ai);
+    } else {
+      av.textContent = (author.trim().charAt(0) || '?').toUpperCase();
+    }
+
+    const txt = document.createElement('div');
+    txt.className = 'ytsm-txt';
+
+    const title = document.createElement('a');
+    title.className = 'ytsm-title';
+    title.href = watch;
+    title.title = v.title;
+    title.textContent = v.title;
+
+    const sub = document.createElement('div');
+    sub.className = 'ytsm-sub';
+    const chan = document.createElement(chHref ? 'a' : 'span');
+    chan.textContent = author;
+    if (chHref) chan.href = chHref;
+    const dot = document.createElement('span');
+    dot.textContent = '•';
+    const age = document.createElement('span');
+    age.textContent = v.age;
+    sub.append(chan, dot, age);
+
+    txt.append(title, sub);
+    row.append(av, txt);
+    card.append(row);
+    return card;
+  }
+
   function placeClones(ordered) {
-    // ordered == null => remove all clones
+    // ordered == null => remove all injected cards
     const wantIds = new Set((ordered || []).map((v) => v.id));
     for (const [vid, node] of [...clones]) {
       if (!wantIds.has(vid)) {
@@ -384,108 +757,96 @@ html[dark] #${BAR_ID} .note{color:#aaa}
     }
     if (!ordered || !ordered.length) return;
 
-    // template should be a real feed item, not one of our injected clones
-    const first = [...items()].find((n) => !n.hasAttribute(INJ_ATTR));
-    const container = first?.parentElement;
+    const container = feedContainer();
     if (!container) return;
 
-    for (const v of ordered) {
-      if (clones.has(v.id)) continue;
-      const node = buildClone(first, v);
-      if (node) clones.set(v.id, node);
+    const cards = [...ordered].sort((a, b) => (b.pub || 0) - (a.pub || 0));
+    for (const v of cards) {
+      if (!clones.has(v.id)) clones.set(v.id, buildCard(v));
     }
-    // keep clones contiguous at the end of the container, in publish order;
-    // only move nodes that are actually misplaced to avoid observer churn
-    for (let i = 0; i < ordered.length; i++) {
-      const node = clones.get(ordered[i].id);
-      if (!node) continue;
-      const nextNode = clonedSib(ordered[i + 1]?.id);
-      if (node.parentElement === container &&
-        (nextNode ? node.nextElementSibling === nextNode : node === container.lastElementChild)) {
-        continue;
+    const nodes = cards.map((v) => clones.get(v.id)).filter(Boolean);
+
+    // Walk the grid in DOM order and anchor every card before the first native
+    // video that is older than it. This doesn't rely on the natives already
+    // being sorted and keeps cards in chronological order relative to each
+    // other. Unknown native ages (live/scheduled) are not used as anchors.
+    const refs = new Map();
+    let ci = 0;
+    for (const el of container.children) {
+      if (el.hasAttribute(INJ_ATTR) || !el.matches(ITEM_Q)) continue;
+      const nAge = nativeAgeSec(el);
+      if (nAge == null) continue;
+      while (ci < nodes.length) {
+        const cAge = videoAgeSec(cards[ci]);
+        if (cAge != null && nAge <= cAge) break; // native is newer: keep looking
+        refs.set(nodes[ci], el);
+        ci++;
       }
-      container.appendChild(node);
+      if (ci >= nodes.length) break;
+    }
+
+    // YouTube's grid does not lay out children placed after its load-more row,
+    // so cards older than everything loaded must still go before it.
+    const boundary = container.querySelector(':scope > ytd-continuation-item-renderer');
+
+    function nextAnchor(el) {
+      let n = el.nextElementSibling;
+      while (n && n.hasAttribute(INJ_ATTR)) n = n.nextElementSibling;
+      if (n && (n.matches(ITEM_Q) || n === boundary)) return n;
+      return null;
+    }
+
+    const current = [...container.children].filter((el) => el.hasAttribute(INJ_ATTR));
+    let need = nodes.length !== current.length || nodes.some((c, i) => current[i] !== c);
+    if (!need) {
+      for (const c of nodes) {
+        if (nextAnchor(c) !== (refs.get(c) || boundary || null)) { need = true; break; }
+      }
+    }
+    if (!need) return;
+
+    for (const c of nodes) {
+      const ref = refs.get(c) || boundary || null;
+      if (ref) container.insertBefore(c, ref);
+      else container.appendChild(c);
     }
   }
 
-  function clonedSib(vid) {
-    return vid ? clones.get(vid) : null;
-  }
-
-  function buildClone(t, v) {
-    const node = t.cloneNode(true);
-    node.setAttribute(INJ_ATTR, '');
-    node.setAttribute('ytsm-chan', v.yc || '');
-    node.style.display = '';
-
-    const watch = 'https://www.youtube.com/watch?v=' + v.id;
-    for (const a of node.querySelectorAll('a[href]')) {
-      if (WATCH_HREF.test(a.getAttribute('href') || '')) a.setAttribute('href', watch);
-    }
-    // title: old rich-grid (#video-title) and new lockup (ytLockupMetadataViewModelTitle)
-    const titleEl = node.querySelector(
-      'a#video-title, #video-title, a.ytLockupMetadataViewModelTitle, h3 a[href*="/watch"]');
-    if (titleEl) {
-      titleEl.textContent = v.title;
-      titleEl.setAttribute('title', v.title);
-      if (titleEl.hasAttribute('aria-label')) titleEl.setAttribute('aria-label', v.title);
-      const ta = titleEl.closest('a');
-      if (ta && ta !== titleEl) ta.setAttribute('href', watch);
-    }
-    for (const h of node.querySelectorAll('h3[title], h3[aria-label]')) {
-      h.setAttribute('title', v.title);
-      h.setAttribute('aria-label', v.title);
-    }
-    // thumbnail: ytd-thumbnail (old) or yt-thumbnail-view-model img (new)
-    const img = node.querySelector('yt-thumbnail-view-model img, ytd-thumbnail img, img');
-    if (img) {
-      img.removeAttribute('srcset');
-      if (v.thumb) img.setAttribute('src', v.thumb);
-      img.setAttribute('alt', '');
-    }
-    // channel name: ytd-channel-name (old) or first metadata row span (new)
-    const chEl = node.querySelector('ytd-channel-name, #channel-name');
-    if (chEl) {
-      const label = chEl.querySelector('a, yt-formatted-string') || chEl;
-      label.textContent = v.author || '';
-      const ca = chEl.querySelector('a');
-      if (ca) ca.removeAttribute('href');
-    } else {
-      const row = node.querySelector('yt-content-metadata-view-model div[role="group"]');
-      const span = row?.querySelector('span[role="text"]');
-      if (span) span.textContent = v.author || '';
-    }
-    // views/age line: #metadata-line (old) or second metadata row (new)
-    const meta = node.querySelector('#metadata-line');
-    if (meta) {
-      meta.textContent = '';
-      const s = document.createElement('span');
-      s.textContent = v.age;
-      meta.appendChild(s);
-    } else {
-      const rows = node.querySelectorAll('yt-content-metadata-view-model div[role="group"]');
-      const metaRow = rows[1];
-      if (metaRow) {
-        for (const s of [...metaRow.querySelectorAll('span[role="text"]')]) s.remove();
-        const s = document.createElement('span');
-        s.setAttribute('role', 'text');
-        s.textContent = v.age;
-        metaRow.appendChild(s);
-      }
-    }
-    for (const bad of node.querySelectorAll(
-      '#badges, ytd-badge-supported-renderer, #progress, #hover-overlays, ' +
-      'ytd-thumbnail-overlay-time-status-renderer, ytd-thumbnail-overlay-resume-playback-renderer, ' +
-      'yt-thumbnail-bottom-overlay-view-model, yt-thumbnail-badge-view-model, ' +
-      'ytLockupMetadataViewModelMenuButton, #menu, ytd-menu-renderer'
-    )) bad.remove();
-    node.setAttribute('aria-label', v.title);
-    return node;
+  // Channel avatars are not part of the RSS payload; the record usually has
+  // one from when the channel was added. If not, fetch the channel page once
+  // and persist the avatar.
+  function channelAvatar(rec) {
+    if (rec.thumb) return Promise.resolve(rec.thumb);
+    if (avatarRes.has(rec.id)) return avatarRes.get(rec.id);
+    const p = (async () => {
+      try {
+        const target = rec.handle ? 'https://www.youtube.com/' + rec.handle
+          : (rec.id.startsWith('UC') ? 'https://www.youtube.com/channel/' + rec.id : null);
+        if (!target) return null;
+        const res = await fetch(target, { credentials: 'omit' });
+        if (!res.ok) return null;
+        const html = await res.text();
+        const m = html.match(/"avatar":\{"thumbnails":\[\{"url":"(https:\/\/yt3\.[^"]+)"/) ||
+          html.match(/<meta property="og:image" content="(https:\/\/yt3\.[^"]+)"/);
+        if (!m) return null;
+        if (!rec.thumb) rec.thumb = m[1];
+        await YTSM.update((d) => {
+          const r = d.channels[rec.id];
+          if (r && !r.thumb) r.thumb = m[1];
+        });
+        return m[1];
+      } catch (_) { return null; }
+    })();
+    avatarRes.set(rec.id, p);
+    p.then((u) => { if (!u) setTimeout(() => avatarRes.delete(rec.id), 60_000); });
+    return p;
   }
 
   async function realChannelId(rec) {
     if (rec.id.startsWith('UC')) return rec.id;
     if (realIdRes.has(rec.id)) return realIdRes.get(rec.id);
+    const failAt = realIdFail.get(rec.id);
+    if (failAt && Date.now() - failAt < 60_000) return null;
     const p = (async () => {
       const h = await chrome.storage.local.get('ytsm_handles');
       const map = h.ytsm_handles || {};
@@ -502,7 +863,14 @@ html[dark] #${BAR_ID} .note{color:#aaa}
       return null;
     })();
     realIdRes.set(rec.id, p);
-    return p;
+    const id = await p;
+    if (!id) {
+      // transient network/consent failures must not disable the channel for
+      // the life of the page — retry on a later pass
+      realIdRes.delete(rec.id);
+      realIdFail.set(rec.id, Date.now());
+    }
+    return id;
   }
 
   async function fetchFeed(cid) {
@@ -533,9 +901,12 @@ html[dark] #${BAR_ID} .note{color:#aaa}
   function timeAgo(ts) {
     if (!ts) return 'recently';
     const s = Math.floor((Date.now() - ts) / 1000);
-    const units = [[31536000, 'years'], [2592000, 'months'], [604800, 'weeks'], [86400, 'days'], [3600, 'hours'], [60, 'minutes']];
+    const units = [[31536000, 'year'], [2592000, 'month'], [604800, 'week'], [86400, 'day'], [3600, 'hour'], [60, 'minute']];
     for (const [sec, name] of units) {
-      if (s >= sec) return Math.floor(s / sec) + ' ' + name + ' ago';
+      if (s >= sec) {
+        const n = Math.floor(s / sec);
+        return n + ' ' + name + (n === 1 ? '' : 's') + ' ago';
+      }
     }
     return 'just now';
   }

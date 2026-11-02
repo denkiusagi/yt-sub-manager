@@ -182,9 +182,15 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     return m ? m[1] : null;
   }
 
+  // URLs keep handles percent-encoded; store/compare them decoded
+  function decHandle(s) {
+    if (!s) return s;
+    try { return decodeURIComponent(s); } catch (_) { return s; }
+  }
+
   function pathHandle() {
     const m = location.pathname.match(/^\/(@[^/?#]+)/);
-    return m ? m[1] : null;
+    return m ? decHandle(m[1]) : null;
   }
 
   function metaId() {
@@ -207,9 +213,10 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
   // watch pages: owner renderer link
   function ownerHandle() {
     const a = document.querySelector(
-      'ytd-video-owner-renderer a[href^="/@"], ytd-video-owner-renderer a[href^="/channel/"]');
+      'ytd-video-owner-renderer a[href^="/@"], ytd-video-owner-renderer a[href^="/channel/"], ' +
+      'yt-video-owner-view-model a[href^="/@"], #owner a[href^="/@"]');
     if (!a) return null;
-    return (a.getAttribute('href').match(/\/(@[^/?#]+)/) || [null, null])[1];
+    return decHandle((a.getAttribute('href').match(/\/(@[^/?#]+)/) || [null, null])[1]);
   }
 
   function jsonLdId() {
