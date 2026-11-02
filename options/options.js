@@ -175,7 +175,7 @@ function chanRow(ch, { inCat = null, showSub = true } = {}) {
     row.appendChild(catsCell);
 
     const sub = el('label', 'sub');
-    sub.title = 'Subscribed on YouTube? Subscribed channels in exclusive categories get hidden from your normal subscriptions feed. Category pages show the latest videos from their channels, including ones you are not subscribed to.';
+    sub.title = 'Subscribed on YouTube? Subscribed channels in exclusive categories get hidden from your normal subscriptions feed. Category pages show the latest videos, shorts and live streams from their channels (choose which on the category page), including ones you are not subscribed to.';
     const cb = el('input');
     cb.type = 'checkbox';
     cb.checked = !!ch.subbed;
@@ -334,6 +334,7 @@ async function importData(e) {
         id: c.id || YTSM.uid(),
         name: c.name || 'untitled',
         type: c.type === 'exclusive' ? 'exclusive' : 'inclusive',
+        ...(Array.isArray(c.types) ? { types: c.types } : {}),
         channels: Array.isArray(c.channels) ? c.channels : []
       })),
       channels: parsed.channels || {}

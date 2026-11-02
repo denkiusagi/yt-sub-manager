@@ -3,14 +3,21 @@
 // Shared storage layer for YT Sub Manager content scripts.
 // Data shape:
 // {
-//   categories: [{ id, name, type: 'inclusive'|'exclusive', channels: [channelId,...] }],
+//   categories: [{ id, name, type: 'inclusive'|'exclusive', types: ['videos'|'shorts'|'live'], channels: [channelId,...] }],
 //   channels:   { [channelId]: { id, name, handle, thumb, subbed } }
 // }
 
 const YTSM = (() => {
   const STORE_KEY = 'ytsm_data_v2';
+  const TYPES = ['videos', 'shorts', 'live'];
   let data = null; // in-memory cache; always hydrated after first load
   const listeners = [];
+
+  function normTypes(value) {
+    if (!Array.isArray(value)) return ['videos'];
+    const out = [...new Set(value.filter((t) => TYPES.includes(t)))];
+    return out.length || value.length === 0 ? out : ['videos'];
+  }
 
   function hydrate(raw) {
     raw = raw && typeof raw === 'object' ? raw : {};
@@ -21,6 +28,7 @@ const YTSM = (() => {
           id: c.id,
           name: c.name,
           type: c.type === 'exclusive' ? 'exclusive' : 'inclusive',
+          types: normTypes(c.types),
           channels: Array.isArray(c.channels) ? c.channels.filter((x) => typeof x === 'string') : []
         })),
       channels: {}
@@ -115,7 +123,7 @@ const YTSM = (() => {
   }
 
   async function createCategory(name, type) {
-    const cat = { id: uid(), name, type: type === 'exclusive' ? 'exclusive' : 'inclusive', channels: [] };
+    const cat = { id: uid(), name, type: type === 'exclusive' ? 'exclusive' : 'inclusive', types: ['videos'], channels: [] };
     await update((d) => { d.categories.push(cat); });
     return cat;
   }
