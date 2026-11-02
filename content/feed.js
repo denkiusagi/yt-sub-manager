@@ -72,6 +72,9 @@ html[dark] .ytsm-card{color:#f1f1f1}
   font:600 10px/16px Roboto,Arial,sans-serif;letter-spacing:.4px;padding:2px 6px;border-radius:4px}
 .ytsm-card .ytsm-dur{position:absolute;right:6px;bottom:6px;z-index:1;padding:1px 4px;border-radius:4px;
   background:rgba(0,0,0,.8);color:#fff;font:500 12px/18px Roboto,Arial,sans-serif;letter-spacing:.3px}
+.ytsm-card .ytsm-prev{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+  opacity:0;transition:opacity .15s;z-index:0;pointer-events:none}
+.ytsm-card .ytsm-thumb .ytsm-prev.on{opacity:1}
 .ytsm-card .ytsm-row{display:flex;width:100%;gap:12px;margin-top:12px;align-items:flex-start}
 .ytsm-card .ytsm-av{flex:none;width:36px;height:36px;border-radius:50%;overflow:hidden;
   background:#00000014;display:flex;align-items:center;justify-content:center;
@@ -962,14 +965,25 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       const thumb = sources.length ? sources[sources.length - 1].url : null;
       const overlays = (l.contentImage && l.contentImage.thumbnailViewModel &&
         l.contentImage.thumbnailViewModel.overlays) || [];
-      let dur = '';
+      let dur = '', preview = '';
       for (const o of overlays) {
-        const badges = o && o.thumbnailBottomOverlayViewModel && o.thumbnailBottomOverlayViewModel.badges;
-        for (const b of (badges || [])) {
-          const txt = b && b.thumbnailBadgeViewModel && b.thumbnailBadgeViewModel.text;
-          if (txt && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(txt)) { dur = txt; break; }
+        if (!dur) {
+          const badges = o && o.thumbnailBottomOverlayViewModel && o.thumbnailBottomOverlayViewModel.badges;
+          for (const b of (badges || [])) {
+            const txt = b && b.thumbnailBadgeViewModel && b.thumbnailBadgeViewModel.text;
+            if (txt && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(txt)) { dur = txt; break; }
+          }
         }
-        if (dur) break;
+        if (!preview) {
+          const srcs = o && o.animatedThumbnailOverlayViewModel &&
+            o.animatedThumbnailOverlayViewModel.thumbnail &&
+            o.animatedThumbnailOverlayViewModel.thumbnail.sources;
+          for (const s of (srcs || [])) {
+            const u = s && s.url;
+            if (u && /^https:\/\/i\.ytimg\.com\/an_webp\//.test(u)) { preview = u; break; }
+          }
+        }
+        if (dur && preview) break;
       }
       out.push({
         id: l.contentId,
@@ -978,6 +992,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
         pub,
         views,
         dur,
+        preview,
         age: pub ? timeAgo(pub) : (ageText || 'recently')
       });
     }
@@ -1021,10 +1036,15 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     })();
   }
 
-  function mergeDurations(vids, pageVids) {
+  function mergePageMeta(vids, pageVids) {
     const byId = new Map();
-    for (const p of pageVids) if (p.dur) byId.set(p.id, p.dur);
-    for (const v of vids) if (!v.dur && byId.has(v.id)) v.dur = byId.get(v.id);
+    for (const p of pageVids) byId.set(p.id, p);
+    for (const v of vids) {
+      const p = byId.get(v.id);
+      if (!p) continue;
+      if (!v.dur && p.dur) v.dur = p.dur;
+      if (!v.preview && p.preview) v.preview = p.preview;
+    }
   }
 
   async function loadChannelVideos(rec, force) {
@@ -1040,7 +1060,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
         const vids = await fetchFeed(rid, force);
         const page = await Promise.race([pageP, sleep(3500).then(() => null)]);
         if (page && page.vids) {
-          mergeDurations(vids, page.vids);
+          mergePageMeta(vids, page.vids);
           if (!vids.length && page.vids.length) return page.vids;
         }
         return vids;
@@ -1252,6 +1272,38 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     };
     img.src = `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/hq720.jpg`;
     thumb.appendChild(img);
+    if (v.preview) {
+      const prev = document.createElement('img');
+      prev.className = 'ytsm-prev';
+      prev.alt = '';
+      prev.decoding = 'async';
+      prev.dataset.preview = v.preview;
+      let hoverT = 0;
+      let hovering = false;
+      prev.addEventListener('load', () => {
+        if (hovering) prev.classList.add('on');
+      });
+      prev.addEventListener('error', () => {
+        prev.dataset.dead = '1';
+        prev.classList.remove('on');
+      });
+      thumb.addEventListener('mouseenter', () => {
+        hovering = true;
+        if (prev.dataset.dead) return;
+        clearTimeout(hoverT);
+        hoverT = setTimeout(() => {
+          if (!hovering) return;
+          if (!prev.getAttribute('src')) prev.src = v.preview;
+          if (prev.complete && prev.naturalWidth) prev.classList.add('on');
+        }, 120);
+      });
+      thumb.addEventListener('mouseleave', () => {
+        hovering = false;
+        clearTimeout(hoverT);
+        prev.classList.remove('on');
+      });
+      thumb.appendChild(prev);
+    }
     if (v.dur) {
       const dur = document.createElement('span');
       dur.className = 'ytsm-dur';
