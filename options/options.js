@@ -70,23 +70,6 @@ function renderCategories() {
       if (!v) { render(); return; }
       YTSM.update((dt) => { dt.categories.find((c) => c.id === cat.id).name = v; }).then(render);
     });
-    const badge = el('span', 'badge ' + cat.type);
-    badge.textContent = cat.type;
-
-    const typeSel = el('select');
-    for (const t of ['inclusive', 'exclusive']) {
-      const o = el('option');
-      o.value = t;
-      o.textContent = t === 'inclusive'
-        ? 'Inclusive (channel stays in normal feed)'
-        : 'Exclusive (channel hidden from normal feed)';
-      typeSel.appendChild(o);
-    }
-    typeSel.value = cat.type;
-    typeSel.addEventListener('change', () => {
-      YTSM.update((dt) => { dt.categories.find((c) => c.id === cat.id).type = typeSel.value; }).then(render);
-    });
-
     const del = el('button', 'danger');
     del.textContent = 'Delete';
     del.addEventListener('click', () => {
@@ -94,7 +77,7 @@ function renderCategories() {
       YTSM.deleteCategory(cat.id).then(render);
     });
 
-    head.append(nameIn, badge, typeSel, del);
+    head.append(nameIn, del);
     card.appendChild(head);
 
     const members = el('div', 'members');
@@ -175,7 +158,7 @@ function chanRow(ch, { inCat = null, showSub = true } = {}) {
     row.appendChild(catsCell);
 
     const sub = el('label', 'sub');
-    sub.title = 'Subscribed on YouTube? Subscribed channels in exclusive categories get hidden from your normal subscriptions feed. Category pages show the latest videos, shorts and live streams from their channels (choose which on the category page), including ones you are not subscribed to.';
+    sub.title = 'Subscribed on YouTube? Used by the "Subs only" toggle on category pages to show only channels you are subscribed to. Category pages show the latest videos, shorts and live streams from their channels, including ones you are not subscribed to.';
     const cb = el('input');
     cb.type = 'checkbox';
     cb.checked = !!ch.subbed;
@@ -229,7 +212,7 @@ async function addCategory() {
     alert('A category with that name already exists.');
     return;
   }
-  await YTSM.createCategory(v, 'inclusive');
+  await YTSM.createCategory(v);
   render();
 }
 
@@ -333,7 +316,7 @@ async function importData(e) {
       categories: parsed.categories.map((c) => ({
         id: c.id || YTSM.uid(),
         name: c.name || 'untitled',
-        type: c.type === 'exclusive' ? 'exclusive' : 'inclusive',
+        subsOnly: !!c.subsOnly,
         ...(Array.isArray(c.types) ? { types: c.types } : {}),
         channels: Array.isArray(c.channels) ? c.channels : []
       })),

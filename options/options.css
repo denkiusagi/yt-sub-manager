@@ -52,16 +52,6 @@ button.danger { color: #d33; }
 }
 .cat-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cat-head .name { flex: 1; min-width: 120px; font-weight: 600; }
-.badge {
-  font-size: 10px;
-  padding: 2px 8px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, canvastext 30%, transparent);
-  text-transform: uppercase;
-  letter-spacing: .5px;
-}
-.badge.exclusive { color: #d33; }
-.badge.inclusive { color: #2a7; }
 .count { opacity: .6; font-size: 12px; }
 .members { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .members .empty { opacity: .5; font-size: 12px; }

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "YT Sub Manager",
-  "version": "1.2.0",
-  "description": "Organize YouTube channels into categories and open each one as its own subscription page. Pick videos, shorts and live streams per category, including channels you are not subscribed to.",
+  "version": "1.3.0",
+  "description": "Organize YouTube channels into categories and open each one as its own subscription page. Choose videos, shorts and live streams per category, with endless scroll, including channels you are not subscribed to.",
   "browser_specific_settings": {
     "gecko": {
       "id": "yt-sub-manager@userscript.dev",

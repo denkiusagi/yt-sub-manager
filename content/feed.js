@@ -4,8 +4,6 @@
   const CSS_ID = 'ytsm-feedcss';
   const BAR_ID = 'ytsm-feedbar';
   const PAGE_ID = 'ytsm-page';
-  const HIDE_ATTR = 'ytsm-hidden';
-  const ITEM_Q = 'ytd-grid-video-renderer, ytd-rich-item-renderer, ytd-video-renderer, yt-lockup-view-model';
   const HASH_RE = /^#ytsm-cat=(.+)$/;
   const RSS_TTL = 5 * 60 * 1000;
   const PAGE_TTL = 15 * 60 * 1000;
@@ -28,10 +26,8 @@ html[dark] #${BAR_ID} .yb{background:#ffffff1a;color:#aaa}
 #${BAR_ID} .yb:hover{color:var(--yt-spec-text-primary,#0f0f0f)}
 #${BAR_ID} .yb.on{background:var(--yt-spec-text-primary,#0f0f0f);color:var(--yt-spec-static-brand-white,#fff)}
 html[dark] #${BAR_ID} .yb.on{background:#f1f1f1;color:#0f0f0f}
-#${BAR_ID} .yb .t{font-size:9px;text-transform:uppercase;letter-spacing:.5px;opacity:.7}
 #${BAR_ID} .title{font:600 13px Roboto,Arial,sans-serif;color:var(--yt-spec-text-primary,#0f0f0f)}
 html[dark] #${BAR_ID} .title{color:#f1f1f1}
-[${HIDE_ATTR}]{display:none!important}
 ${HIDE_Q.split(',').map((s) => 'ytd-browse[page-subtype="subscriptions"].ytsm-page-open > ' + s.trim()).join(',\n')}{display:none!important}
 
 #${PAGE_ID}{display:block;margin:8px 0 48px;font-family:Roboto,Arial,sans-serif;color:var(--yt-spec-text-primary,#0f0f0f)}
@@ -42,8 +38,6 @@ html[dark] #${PAGE_ID}{color:#f1f1f1}
 html[dark] #${PAGE_ID} .back{background:#ffffff1a}
 #${PAGE_ID} .back:hover{background:#0000001a}
 #${PAGE_ID} h2{margin:0;font:600 20px/28px Roboto,Arial,sans-serif}
-#${PAGE_ID} .pill{font:11px/16px Roboto,Arial,sans-serif;text-transform:uppercase;letter-spacing:.5px;
-  padding:2px 6px;border-radius:4px;background:var(--yt-spec-badge-chip-background,#0000000d);color:var(--yt-spec-text-secondary,#606060)}
 #${PAGE_ID} .meta{font:12px Roboto,Arial,sans-serif;color:var(--yt-spec-text-secondary,#606060)}
 html[dark] #${PAGE_ID} .meta{color:#aaa}
 #${PAGE_ID} .types{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin:0 16px 10px;
@@ -70,6 +64,15 @@ html[dark] #${PAGE_ID} .status .err{color:#f28b82}
 #${PAGE_ID} .empty{padding:36px 16px;color:var(--yt-spec-text-secondary,#606060);font:14px Roboto,Arial,sans-serif;
   display:flex;flex-direction:column;gap:12px;align-items:flex-start}
 #${PAGE_ID} .foot{margin:28px 16px 0;font:12px Roboto,Arial,sans-serif;color:var(--yt-spec-text-secondary,#606060)}
+#${PAGE_ID} .more{display:flex;justify-content:center;align-items:center;gap:10px;margin:26px 16px 0;
+  font:12px Roboto,Arial,sans-serif;color:var(--yt-spec-text-secondary,#606060)}
+html[dark] #${PAGE_ID} .more{color:#aaa}
+#${PAGE_ID} .more button{all:unset;cursor:pointer;padding:8px 18px;border-radius:18px;
+  background:var(--yt-spec-badge-chip-background,#0000000d);font:13px Roboto,Arial,sans-serif;color:inherit}
+html[dark] #${PAGE_ID} .more button{background:#ffffff1a}
+#${PAGE_ID} .more button:hover{background:#0000001a}
+#${PAGE_ID} .more .err{color:#c00}
+html[dark] #${PAGE_ID} .more .err{color:#f28b82}
 #${PAGE_ID} .ytsm-skel{aspect-ratio:16/9;border-radius:12px;background:var(--yt-spec-badge-chip-background,#0000000d);
   animation:ytsm-pulse 1.2s ease-in-out infinite}
 @keyframes ytsm-pulse{0%,100%{opacity:.55}50%{opacity:1}}
@@ -103,23 +106,23 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
 `;
 
   let bar = null;              // categories bar
-  let observer = null;         // re-applies the All-mode filter
-  let applying = false;
-  let queued = false;
-  let hookTries = 0;
 
   let pageCat = null;          // id of the open category page
   let pageEl = null;           // #ytsm-page node
   let pageVideos = null;
   let pageErrors = null;
+  let pageFeeds = null;        // pagination feeds: { rec, type, token, cfg, queue, chthumb }
+  let pageSeen = null;         // ids currently rendered on the category page
+  let pageLoadingMore = false;
+  let pageMoreIO = null;
   let pageReq = 0;
   let pageOpenedAt = 0;
   let groupByChannel = false;
   let guardTimer = null;
-  const pageCache = new Map(); // category id -> { t, videos, errors }
+  const pageCache = new Map(); // category id -> { t, videos, errors, feeds }
 
   const rssCache = new Map();  // realChannelId -> { t, vids }
-  const tabCache = new Map();  // channel record id|type -> { t, vids }
+  const tabCache = new Map();  // channel record id|type -> { t, vids, token, cfg }
   const realIdRes = new Map();
   const realIdFail = new Map();
   const avatarRes = new Map();
@@ -151,7 +154,6 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
   function boot() {
     YTSM.load().then(() => {
       ensureBar();
-      hookObserver();
       hookNav();
       hookPop();
       loadSeen();
@@ -167,7 +169,6 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
           return;
         }
         renderChips();
-        scheduleApply(60);
       });
       const id = catFromHash();
       if (id && location.pathname === '/feed/subscriptions') openPage(id, { push: false });
@@ -176,21 +177,22 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
 
   function hookNav() {
     window.addEventListener('yt-navigate-finish', () => {
-      if (observer) { observer.disconnect(); observer = null; }
       const hadPage = !!pageCat;
       if (hadPage) closePage({ silent: true, push: false });
       pageReq++;
+      stopMoreObserver();
       pageEl?.remove();
       pageEl = null;
       pageVideos = null;
       pageErrors = null;
+      pageFeeds = null;
+      pageSeen = null;
+      pageLoadingMore = false;
       browseHost()?.classList.remove('ytsm-page-open');
       bar?.remove();
       bar = null;
       if (location.pathname === '/feed/subscriptions') {
         ensureBar();
-        hookObserver();
-        scheduleApply(80);
         const id = catFromHash();
         if (id) openPage(id, { push: false });
       }
@@ -203,44 +205,6 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       if (id) openPage(id, { push: false });
       else closePage({ push: false });
     });
-  }
-
-  function hookObserver() {
-    const root = browseHost();
-    if (!root) {
-      if (hookTries++ < 60) setTimeout(hookObserver, 500);
-      return;
-    }
-    hookTries = 0;
-    ensureBar();
-    if (!observer) {
-      observer = new MutationObserver((muts) => {
-        if (!root.isConnected) {
-          observer.disconnect();
-          observer = null;
-          hookObserver();
-          return;
-        }
-        if (!hasFeedItems(muts)) return;
-        scheduleApply(160);
-      });
-      observer.observe(root, { childList: true, subtree: true });
-    }
-    scheduleApply(60);
-  }
-
-  function hasFeedItems(muts) {
-    for (const m of muts) {
-      for (const n of m.addedNodes) {
-        if (n.nodeType !== 1) continue;
-        if (n.matches?.(ITEM_Q) || n.querySelector?.(ITEM_Q)) return true;
-      }
-      for (const n of m.removedNodes) {
-        if (n.nodeType !== 1) continue;
-        if (n.matches?.(ITEM_Q) || n.querySelector?.(ITEM_Q)) return true;
-      }
-    }
-    return false;
   }
 
   // ---------- bar UI ----------
@@ -266,16 +230,10 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     const d = YTSM.data;
     if (!d) return;
 
-    const chip = (id, label, badge) => {
+    const chip = (id, label) => {
       const b = document.createElement('button');
       b.className = 'yb' + ((id === null ? !pageCat : pageCat === id) ? ' on' : '');
       b.appendChild(document.createTextNode(label));
-      if (badge) {
-        const s = document.createElement('span');
-        s.className = 't';
-        s.textContent = badge;
-        b.appendChild(s);
-      }
       b.addEventListener('click', () => {
         if (id === null) { if (pageCat) closePage({ push: true }); return; }
         if (pageCat === id) { closePage({ push: true }); return; }
@@ -286,7 +244,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
 
     chip(null, 'All');
     for (const c of d.categories) {
-      chip(c.id, c.name, c.type === 'exclusive' ? 'excl' : 'incl');
+      chip(c.id, c.name);
     }
   }
 
@@ -296,28 +254,6 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     return document.querySelector('ytd-browse[page-subtype="subscriptions"]');
   }
 
-  function items() {
-    const list = document.querySelectorAll(
-      `ytd-browse[page-subtype="subscriptions"] ${ITEM_Q}`);
-    return [...list].filter((el) => {
-      const wrap = el.closest('ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-video-renderer');
-      return !wrap || wrap === el;
-    });
-  }
-
-  const BLANK_RE = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
-  const SEG_SPLIT = /\s*[•·・|]\s*/;
-
-  function normName(s) {
-    return (s || '').replace(BLANK_RE, '').replace(/\s+/g, ' ').trim().toLowerCase();
-  }
-
-  function normHandle(s) {
-    let v = s || '';
-    try { v = decodeURIComponent(v); } catch (_) { /* keep raw */ }
-    return v.replace(BLANK_RE, '').replace(/^@/, '').trim().toLowerCase();
-  }
-
   function fetchT(url, opts, ms) {
     if (typeof AbortController !== 'function') return fetch(url, opts);
     const ac = new AbortController();
@@ -325,114 +261,9 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     return fetch(url, { ...(opts || {}), signal: ac.signal }).finally(() => clearTimeout(t));
   }
 
-  function handleOf(rec) {
-    return normHandle(rec.handle || (rec.id && rec.id.startsWith('@') ? rec.id : ''));
-  }
-
   function chanHref(handle, id) {
     if (handle) return 'https://www.youtube.com/' + handle;
     return id && String(id).startsWith('UC') ? 'https://www.youtube.com/channel/' + id : null;
-  }
-
-  function chanIndex(d) {
-    const byId = new Map();
-    const byHandle = new Map();
-    const byName = new Map();
-    for (const rec of Object.values(d.channels)) {
-      byId.set(rec.id, rec);
-      const h = handleOf(rec);
-      if (h) byHandle.set(h, rec);
-      const n = normName(rec.name);
-      if (n && !byName.has(n)) byName.set(n, rec);
-    }
-    return { byId, byHandle, byName };
-  }
-
-  function nameCandidates(item) {
-    const out = new Set();
-    const push = (s) => { const n = normName(s); if (n) out.add(n); };
-    const cn = item.querySelector('ytd-channel-name, #channel-name');
-    if (cn) push(cn.textContent);
-    for (const el of item.querySelectorAll(
-      'yt-content-metadata-view-model a[href*="/@"], yt-content-metadata-view-model a[href*="/channel/"], ' +
-      'yt-content-metadata-view-model span.ytAttributedStringHost:not([role="text"]), ' +
-      '#channel-name a, ytd-channel-name a')) {
-      push(el.textContent);
-    }
-    for (const row of item.querySelectorAll(
-      'yt-content-metadata-view-model div[role="group"], yt-content-metadata-view-model > div')) {
-      for (const part of (row.textContent || '').split(SEG_SPLIT)) push(part);
-    }
-    return out;
-  }
-
-  function resolveChan(item, idx) {
-    for (const a of item.querySelectorAll('a[href*="/channel/UC"]')) {
-      const m = (a.getAttribute('href') || '').match(/(UC[\w-]{22})/);
-      const rec = m && idx.byId.get(m[1]);
-      if (rec) return rec;
-    }
-    for (const a of item.querySelectorAll(
-      'a[href^="/@"], a[href*="youtube.com/@"], a[href^="/c/"], a[href*="youtube.com/c/"], a[href^="/user/"]')) {
-      const m = (a.getAttribute('href') || '').match(/\/(?:@|c\/|user\/)([^/?#]+)/);
-      const rec = m && idx.byHandle.get(normHandle(m[1]));
-      if (rec) return rec;
-    }
-    for (const cand of nameCandidates(item)) {
-      const rec = idx.byName.get(cand);
-      if (rec) return rec;
-    }
-    if (idx.byName.size) {
-      for (const el of item.querySelectorAll(
-        'yt-avatar-shape [aria-label], yt-decorated-avatar-view-model [aria-label], #avatar-link[aria-label]')) {
-        const label = normName(el.getAttribute('aria-label'));
-        if (!label) continue;
-        for (const [name, rec] of idx.byName) {
-          if (label === name || label.endsWith(' ' + name)) return rec;
-        }
-      }
-    }
-    return null;
-  }
-
-  // ---------- "All" mode: hide exclusive-category channels ----------
-
-  function scheduleApply(delay) {
-    if (queued) return;
-    queued = true;
-    setTimeout(() => {
-      queued = false;
-      if (applying) { scheduleApply(120); return; }
-      apply();
-    }, delay);
-  }
-
-  function apply() {
-    if (pageCat) return;
-    applying = true;
-    try {
-      const d = YTSM.data;
-      if (!d) return;
-      const idx = chanIndex(d);
-      for (const item of items()) {
-        const rec = resolveChan(item, idx);
-        setShown(item, !rec || !YTSM.isExcluded(rec.id));
-      }
-    } finally {
-      applying = false;
-    }
-  }
-
-  function setShown(item, keep) {
-    if (keep) {
-      if (item.hasAttribute(HIDE_ATTR)) {
-        item.removeAttribute(HIDE_ATTR);
-        item.style.display = '';
-      }
-    } else if (!item.hasAttribute(HIDE_ATTR)) {
-      item.setAttribute(HIDE_ATTR, '');
-      item.style.display = 'none';
-    }
   }
 
   // ---------- category page ----------
@@ -495,9 +326,6 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     back.setAttribute('aria-label', 'Back to All');
     const h2 = document.createElement('h2');
     h2.textContent = cat.name;
-    const pill = document.createElement('span');
-    pill.className = 'pill';
-    pill.textContent = cat.type === 'exclusive' ? 'exclusive' : 'inclusive';
     const meta = document.createElement('span');
     meta.className = 'meta';
     const acts = document.createElement('div');
@@ -505,6 +333,18 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     const newp = document.createElement('span');
     newp.className = 'newpill';
     newp.hidden = true;
+    const subsBtn = mkBtn('Subs only', '', () => {
+      const next = !cat.subsOnly;
+      cat.subsOnly = next;
+      subsBtn.classList.toggle('on', next);
+      YTSM.update((dt) => {
+        const c = dt.categories.find((x) => x.id === cat.id);
+        if (c) c.subsOnly = next;
+      }).catch(() => {});
+      if (pageVideos) renderVideos(cat, pageVideos, pageErrors || [], { loading: false });
+    });
+    subsBtn.classList.toggle('on', !!cat.subsOnly);
+    subsBtn.title = "Only show videos from channels you're subscribed to on YouTube";
     const groupBtn = mkBtn('Group by channel', '', () => {
       groupByChannel = !groupByChannel;
       groupBtn.classList.toggle('on', groupByChannel);
@@ -512,8 +352,8 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     });
     groupBtn.classList.toggle('on', groupByChannel);
     const refresh = mkBtn('Refresh', '', () => openPage(cat.id, { push: false, force: true }));
-    acts.append(newp, groupBtn, refresh);
-    head.append(back, h2, pill, meta, acts);
+    acts.append(newp, subsBtn, groupBtn, refresh);
+    head.append(back, h2, meta, acts);
 
     const typesRow = document.createElement('div');
     typesRow.className = 'types';
@@ -543,10 +383,13 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     status.className = 'status';
     const grid = document.createElement('div');
     grid.className = 'grid';
+    const more = document.createElement('div');
+    more.className = 'more';
+    more.hidden = true;
     const foot = document.createElement('div');
     foot.className = 'foot';
-    foot.textContent = 'Newest uploads from each channel (~15 per selected type).';
-    el.append(head, typesRow, status, grid, foot);
+    foot.textContent = 'Newest uploads from each channel. Scroll for older videos, shorts and streams.';
+    el.append(head, typesRow, status, grid, more, foot);
     return el;
   }
 
@@ -566,11 +409,14 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       return;
     }
     if (opts.push !== false) pushCatHash(cat.id);
-    if (observer) { observer.disconnect(); observer = null; }
+    stopMoreObserver();
     pageCat = cat.id;
     pageOpenedAt = Date.now();
     pageVideos = [];
     pageErrors = [];
+    pageFeeds = [];
+    pageSeen = new Set();
+    pageLoadingMore = false;
     pageReq++;
     const token = pageReq;
 
@@ -578,6 +424,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     pageEl?.remove();
     pageEl = pageShell(cat);
     mountPageEl(host);
+    setupMoreObserver();
     renderChips();
     renderLoading(cat);
     startGuard();
@@ -587,7 +434,13 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     if (cached && Date.now() - cached.t < RSS_TTL) {
       pageVideos = cached.videos;
       pageErrors = cached.errors;
+      pageFeeds = cached.feeds || [];
+      for (const f of pageFeeds) {
+        if (f.rec) f.rec = (YTSM.data.channels && YTSM.data.channels[f.rec.id]) || f.rec;
+      }
+      pageSeen = new Set((pageVideos || []).map((v) => v.id));
       renderVideos(cat, pageVideos, pageErrors, { loading: false });
+      return;
     }
 
     const partial = { done: false };
@@ -606,11 +459,14 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       if (token !== pageReq) return;
       pageVideos = res.videos;
       pageErrors = res.errors;
-      pageCache.set(cat.id, { t: Date.now(), videos: res.videos, errors: res.errors });
+      pageFeeds = res.feeds || [];
+      pageSeen = new Set(pageVideos.map((v) => v.id));
+      pageCache.set(cat.id, { t: Date.now(), videos: res.videos, errors: res.errors, feeds: pageFeeds });
       renderVideos(cat, res.videos, res.errors, { loading: false });
     } catch (err) {
       partial.done = true;
       if (token !== pageReq) return;
+      pageFeeds = [];
       pageErrors = [{ id: '', name: 'category', why: String((err && err.message) || err) }];
       renderVideos(cat, pageVideos || [], pageErrors, { loading: false });
     } finally {
@@ -624,19 +480,124 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       pageCat = null;
       pageReq++;
       stopGuard();
+      stopMoreObserver();
       pageEl?.remove();
       pageEl = null;
       pageVideos = null;
       pageErrors = null;
+      pageFeeds = null;
+      pageSeen = null;
+      pageLoadingMore = false;
       browseHost()?.classList.remove('ytsm-page-open');
       if (Date.now() - pageOpenedAt > 1500) markSeen(cat);
       renderChips();
     }
     if (opts.push) pushCatHash(null);
-    if (!opts.silent && location.pathname === '/feed/subscriptions') {
-      hookObserver();
-      scheduleApply(0);
+    if (!opts.silent && location.pathname === '/feed/subscriptions') ensureBar();
+  }
+
+  function pagePending() {
+    return (pageFeeds || []).some((f) => f && (f.token || (f.queue && f.queue.length)));
+  }
+
+  function syncMore() {
+    if (!pageEl) return;
+    const more = pageEl.querySelector('.more');
+    if (!more) return;
+    more.innerHTML = '';
+    if (pageLoadingMore) {
+      more.hidden = false;
+      more.textContent = 'Loading more…';
+      return;
     }
+    const failed = (pageFeeds || []).some((f) => f && f.errAt);
+    if (!pagePending()) {
+      more.hidden = true;
+      return;
+    }
+    more.hidden = false;
+    const btn = mkBtn('Load more', '', () => {
+      for (const f of pageFeeds || []) f.errAt = 0;
+      loadMore();
+    });
+    more.appendChild(btn);
+    if (failed) {
+      const s = document.createElement('span');
+      s.className = 'err';
+      s.textContent = 'Some channels failed to load more.';
+      more.appendChild(s);
+    }
+  }
+
+  function setupMoreObserver() {
+    stopMoreObserver();
+    if (typeof IntersectionObserver !== 'function' || !pageEl) return;
+    const more = pageEl.querySelector('.more');
+    if (!more) return;
+    pageMoreIO = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e && e.isIntersecting) { loadMore(); return; }
+      }
+    }, { rootMargin: '900px 0px' });
+    pageMoreIO.observe(more);
+  }
+
+  function stopMoreObserver() {
+    if (pageMoreIO) { pageMoreIO.disconnect(); pageMoreIO = null; }
+  }
+
+  async function loadMore() {
+    if (!pageCat || !pageEl || pageLoadingMore) return;
+    const cat = YTSM.data && YTSM.data.categories.find((c) => c.id === pageCat);
+    if (!cat) return;
+    if (!pagePending()) return;
+    const req = pageReq;
+    pageLoadingMore = true;
+    syncMore();
+
+    const feeds = pageFeeds || [];
+    await poolAll(feeds, 4, async (f) => {
+      if (req !== pageReq) return;
+      if (f.queue && f.queue.length) return;
+      if (!f.token || f.done) return;
+      if (f.errAt && Date.now() - f.errAt < 60_000) return;
+      try {
+        const r = await fetchTabMore(f);
+        if (req !== pageReq) return;
+        f.token = r.token || null;
+        if (!f.token) f.done = true;
+        f.queue = r.items || [];
+        f.errAt = 0;
+      } catch (e) {
+        f.errAt = Date.now();
+        f.err = String((e && e.message) || e);
+      }
+    });
+    if (req !== pageReq) { pageLoadingMore = false; return; }
+
+    for (const f of feeds) {
+      const q = f.queue || [];
+      let n = 0;
+      while (q.length && n < 15) {
+        const raw = q.shift();
+        if (!raw || !raw.id || pageSeen.has(raw.id)) continue;
+        pageSeen.add(raw.id);
+        pageVideos.push({
+          ...raw,
+          type: f.type,
+          yc: f.rec.id,
+          chname: raw.author || f.rec.name || '',
+          chhandle: f.rec.handle || (f.rec.id.startsWith('@') ? f.rec.id : null),
+          chthumb: f.chthumb || f.rec.thumb || null
+        });
+        n++;
+      }
+    }
+
+    pageVideos.sort((a, b) => (b.live ? 1 : 0) - (a.live ? 1 : 0) || (b.pub || 0) - (a.pub || 0));
+    pageLoadingMore = false;
+    pageCache.set(cat.id, { t: Date.now(), videos: pageVideos, errors: pageErrors || [], feeds: pageFeeds });
+    renderVideos(cat, pageVideos, pageErrors || [], { loading: false });
   }
 
   function startGuard() {
@@ -685,15 +646,22 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
 
   function renderVideos(cat, videos, errors, opts) {
     if (!pageEl || pageCat !== cat.id) return;
+    const visible = cat.subsOnly
+      ? videos.filter((v) => {
+        const ch = YTSM.data && YTSM.data.channels[v.yc];
+        return !!(ch && ch.subbed);
+      })
+      : videos;
     const seenTs = (seen && seen[cat.id]) || 0;
     const newCount = seenTs
-      ? videos.filter((v) => !v.live && v.pub && v.pub > seenTs).length
+      ? visible.filter((v) => !v.live && v.pub && v.pub > seenTs).length
       : 0;
 
     const meta = pageEl.querySelector('.meta');
     if (meta) {
-      meta.textContent = videos.length + ' video' + (videos.length === 1 ? '' : 's') +
-        ' · ' + cat.channels.length + ' channel' + (cat.channels.length === 1 ? '' : 's');
+      meta.textContent = visible.length + ' video' + (visible.length === 1 ? '' : 's') +
+        ' · ' + cat.channels.length + ' channel' + (cat.channels.length === 1 ? '' : 's') +
+        (cat.subsOnly ? ' · subs only' : '');
     }
     const np = pageEl.querySelector('.newpill');
     if (np) {
@@ -726,7 +694,9 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     const grid = pageEl.querySelector('.grid');
     if (!grid) return;
     grid.innerHTML = '';
-    if (!videos.length) {
+    if (!visible.length) {
+      const more = pageEl.querySelector('.more');
+      if (more) more.hidden = true;
       const empty = document.createElement('div');
       empty.className = 'empty';
       if (!cat.channels.length) {
@@ -734,17 +704,21 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
         empty.appendChild(mkBtn('Open settings', '', openOptions));
       } else if (!catTypes(cat).length) {
         empty.appendChild(document.createTextNode('No content types selected. Tick Videos, Shorts or Live above.'));
+      } else if (opts.loading) {
+        empty.appendChild(document.createTextNode('Loading…'));
+      } else if (cat.subsOnly) {
+        empty.appendChild(document.createTextNode('No videos from channels you are subscribed to.'));
       } else {
-        empty.appendChild(document.createTextNode(
-          opts.loading ? 'Loading…' : 'No videos found from the channels in this category.'));
+        empty.appendChild(document.createTextNode('No videos found from the channels in this category.'));
       }
       grid.appendChild(empty);
       return;
     }
 
-    for (const v of videos) v.isNew = !!(!v.live && seenTs && v.pub && v.pub > seenTs);
-    if (groupByChannel) renderGrouped(videos, grid);
-    else for (const v of videos) grid.appendChild(buildCard(v));
+    for (const v of visible) v.isNew = !!(!v.live && seenTs && v.pub && v.pub > seenTs);
+    if (groupByChannel) renderGrouped(visible, grid);
+    else for (const v of visible) grid.appendChild(buildCard(v));
+    syncMore();
   }
 
   function renderGrouped(videos, grid) {
@@ -790,7 +764,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     rss404 = 0;
     if (force) rssDownUntil = 0;
     const types = catTypes(cat);
-    if (!types.length) return { videos: [], errors: [] };
+    if (!types.length) return { videos: [], errors: [], feeds: [] };
     const recs = [];
     const errors = [];
     for (const cid of cat.channels) {
@@ -799,6 +773,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       else errors.push({ id: cid, name: cid, why: 'missing record' });
     }
     const videos = [];
+    const feedsList = [];
     const seenVids = new Set();
     let done = 0;
     const emit = () => {
@@ -808,7 +783,8 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     await poolAll(recs, 8, async (rec) => {
       try {
         await enrichRecord(rec);
-        const [vids, thumb] = await Promise.all([loadChannelVideos(rec, force, types), channelAvatar(rec)]);
+        const [res, thumb] = await Promise.all([loadChannelVideos(rec, force, types), channelAvatar(rec)]);
+        const vids = res.items;
         for (const v of vids) {
           if (seenVids.has(v.id)) continue;
           seenVids.add(v.id);
@@ -819,6 +795,11 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
             chhandle: rec.handle || (rec.id.startsWith('@') ? rec.id : null),
             chthumb: thumb || rec.thumb || null
           });
+        }
+        for (const f of res.feeds) {
+          f.rec = rec;
+          f.chthumb = thumb || rec.thumb || null;
+          feedsList.push(f);
         }
         if (!rec.name || rec.name === rec.id) {
           const author = vids.map((v) => v.author).find(Boolean);
@@ -838,8 +819,8 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       }
     });
 
-    videos.sort((a, b) => (b.pub || 0) - (a.pub || 0));
-    return { videos, errors };
+    videos.sort((a, b) => (b.live ? 1 : 0) - (a.live ? 1 : 0) || (b.pub || 0) - (a.pub || 0));
+    return { videos, errors, feeds: feedsList };
   }
 
   async function poolAll(list, limit, fn) {
@@ -976,6 +957,56 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     return Date.now() - n * ms;
   }
 
+  function activeGrid(data) {
+    const c = data && data.contents;
+    const tabs = (c && (c.twoColumnBrowseResultsRenderer
+      ? c.twoColumnBrowseResultsRenderer.tabs
+      : c.tabs)) || [];
+    for (const t of tabs) {
+      const r = t && t.tabRenderer;
+      const g = r && r.selected && r.content && r.content.richGridRenderer;
+      if (g) return g.contents || [];
+    }
+    for (const t of tabs) {
+      const r = t && t.tabRenderer;
+      const g = r && r.content && r.content.richGridRenderer;
+      if (g && (g.contents || []).length) return g.contents;
+    }
+    return null;
+  }
+
+  function continuationToken(items) {
+    for (let i = (items || []).length - 1; i >= 0; i--) {
+      const c = items[i] && items[i].continuationItemRenderer;
+      const cmd = c && c.continuationEndpoint && c.continuationEndpoint.continuationCommand;
+      if (cmd && cmd.token) return cmd.token;
+    }
+    return null;
+  }
+
+  function continuationItemsOf(data) {
+    const acts = (data && data.onResponseReceivedActions) || [];
+    for (const a of acts) {
+      const x = a && (a.appendContinuationItemsAction || a.reloadContinuationItemsCommand);
+      if (x && Array.isArray(x.continuationItems)) return x.continuationItems;
+    }
+    const gc = data && data.continuationContents && data.continuationContents.gridContinuation;
+    return (gc && gc.items) || [];
+  }
+
+  function extractTabCfg(html) {
+    const key = (html.match(/"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"/) || [])[1] || '';
+    let ctx = null;
+    const raw = extractAssignedJson(html, '"INNERTUBE_CONTEXT":');
+    if (raw) { try { ctx = JSON.parse(raw); } catch (_) { ctx = null; } }
+    if (!ctx) {
+      const ver = (html.match(/"INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"/) || [])[1] ||
+        '2.20250101.00.00';
+      ctx = { client: { clientName: 'WEB', clientVersion: ver, hl: 'en', gl: 'US' } };
+    }
+    return { key, ctx };
+  }
+
   function parseChannelTabHtml(html, type) {
     const json = extractAssignedJson(html, 'ytInitialData = ') ||
       extractAssignedJson(html, 'ytInitialData=') ||
@@ -983,9 +1014,19 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     if (!json) return null;
     let data;
     try { data = JSON.parse(json); } catch (_) { return null; }
-    if (type === 'shorts') return parseShortsData(data);
+    const cfg = extractTabCfg(html);
+    const grid = activeGrid(data);
+    if (!grid) return { items: [], token: null, cfg };
+    return {
+      items: type === 'shorts' ? parseShortsItems(grid) : parseVideoItems(grid),
+      token: continuationToken(grid),
+      cfg
+    };
+  }
+
+  function parseVideoItems(items) {
     const lockups = [];
-    collectLockups(data, lockups);
+    collectLockups(items, lockups);
     const out = [];
     const seenIds = new Set();
     for (const l of lockups) {
@@ -1047,7 +1088,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
         age: live ? (watchText || 'live now') : (pub ? timeAgo(pub) : ageText)
       });
     }
-    return out.slice(0, 15);
+    return out;
   }
 
   function collectShorts(n, out) {
@@ -1056,9 +1097,9 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     for (const k in n) collectShorts(n[k], out);
   }
 
-  function parseShortsData(data) {
+  function parseShortsItems(items) {
     const lockups = [];
-    collectShorts(data, lockups);
+    collectShorts(items, lockups);
     const out = [];
     const seenIds = new Set();
     for (const s of lockups) {
@@ -1075,7 +1116,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       const thumb = sources.length ? sources[sources.length - 1].url : null;
       out.push({ id, title, thumb, pub: 0, views, dur: '', preview: '', live: false, age: '' });
     }
-    return out.slice(0, 15);
+    return out;
   }
 
   function typePath(type) {
@@ -1086,7 +1127,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
   function fetchChannelTab(rec, type, force) {
     const key = rec.id + '|' + type;
     const c = tabCache.get(key);
-    if (!force && c && Date.now() - c.t < PAGE_TTL) return Promise.resolve(c.vids);
+    if (!force && c && Date.now() - c.t < PAGE_TTL) return Promise.resolve(c);
     return (async () => {
       const path = typePath(type);
       const urls = [];
@@ -1104,14 +1145,15 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
             lastErr = new Error('page ' + (res.status || 'error'));
           } else {
             const html = await res.text();
-            const vids = parseChannelTabHtml(html, type);
-            if (vids) {
+            const parsed = parseChannelTabHtml(html, type);
+            if (parsed) {
               const rid = matchChannelId(html);
               if (rid) noteHandleId(rec.handle || h, rid);
               const og = html.match(/<meta property="og:image" content="(https:\/\/yt3\.[^"]+)"/);
               if (og && !rec.thumb) rec.thumb = og[1];
-              tabCache.set(key, { t: Date.now(), vids });
-              return vids;
+              const entry = { t: Date.now(), vids: parsed.items, token: parsed.token, cfg: parsed.cfg };
+              tabCache.set(key, entry);
+              return entry;
             }
             lastErr = new Error('page empty');
           }
@@ -1120,6 +1162,27 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       }
       throw lastErr || new Error('page failed');
     })();
+  }
+
+  async function fetchTabMore(feed) {
+    const cfg = feed.cfg || {};
+    const ctx = cfg.ctx ||
+      { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: 'en', gl: 'US' } };
+    const url = 'https://www.youtube.com/youtubei/v1/browse?prettyPrint=false' +
+      (cfg.key ? '&key=' + encodeURIComponent(cfg.key) : '');
+    const res = await fetchT(url, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ context: ctx, continuation: feed.token })
+    }, 15000);
+    if (!res.ok) throw new Error('more ' + (res.status || 'error'));
+    const data = await res.json();
+    const items = continuationItemsOf(data);
+    return {
+      items: feed.type === 'shorts' ? parseShortsItems(items) : parseVideoItems(items),
+      token: continuationToken(items)
+    };
   }
 
   function rssItems(vids) {
@@ -1137,43 +1200,59 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       catch (e) { return { vids: null, err: e }; }
     })();
     const tabs = wanted.map((type) => fetchChannelTab(rec, type, force).then(
-      (vids) => ({ type, vids }),
+      (tab) => ({ type, tab }),
       (err) => ({ type, err })
     ));
     const results = await Promise.all(tabs);
-    const ok = results.filter((r) => Array.isArray(r.vids));
+    const ok = results.filter((r) => r.tab && Array.isArray(r.tab.vids));
     const rss = ok.length
       ? await Promise.race([rssP, sleep(2000).then(() => null)])
       : await rssP;
     const rssVids = rss && rss.vids;
     if (!ok.length) {
-      if (wanted.includes('videos') && rssVids && rssVids.length) return rssItems(rssVids);
+      if (wanted.includes('videos') && rssVids && rssVids.length) {
+        return { items: rssItems(rssVids), feeds: [] };
+      }
       const why = results.map((r) => (wanted.length > 1 ? r.type + ': ' : '') +
         ((r.err && r.err.message) || 'page failed')).join('; ');
       throw new Error((rss && rss.err ? rss.err.message + '; ' : '') + why);
     }
     const rssById = new Map();
     if (rssVids) for (const v of rssVids) rssById.set(v.id, v);
+    const feeds = [];
     const out = [];
     const seenIds = new Set();
     for (const r of ok) {
-      for (const v of r.vids) {
-        if (seenIds.has(v.id)) continue;
-        seenIds.add(v.id);
+      const items = [];
+      const seenFeed = new Set();
+      for (const v of r.tab.vids) {
+        if (seenFeed.has(v.id)) continue;
+        seenFeed.add(v.id);
         const item = { ...v, type: r.type };
         const rr = rssById.get(v.id);
         if (rr && !item.live) {
           if (rr.pub) { item.pub = rr.pub; item.age = timeAgo(rr.pub); }
           if (item.views == null && rr.views != null) item.views = rr.views;
         }
+        items.push(item);
+      }
+      feeds.push({
+        type: r.type,
+        token: r.tab.token || null,
+        cfg: r.tab.cfg || null,
+        queue: items.slice(15)
+      });
+      for (const item of items.slice(0, 15)) {
+        if (seenIds.has(item.id)) continue;
+        seenIds.add(item.id);
         out.push(item);
       }
     }
     if (!out.length && results.some((r) => r.err) && wanted.includes('videos') && rssVids && rssVids.length) {
-      return rssItems(rssVids);
+      return { items: rssItems(rssVids), feeds: [] };
     }
     out.sort((a, b) => (b.live ? 1 : 0) - (a.live ? 1 : 0) || (b.pub || 0) - (a.pub || 0));
-    return out;
+    return { items: out, feeds };
   }
 
   function enrichRecord(rec) {

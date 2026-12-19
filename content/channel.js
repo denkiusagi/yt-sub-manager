@@ -18,38 +18,50 @@
     '<path d="M12 10.5v5M9.5 13h5"/></svg>';
 
   const CSS = `
-.ytsm-btn{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;
-  margin:0 4px 0 0;background:transparent;border:1px solid #0000001f;border-radius:18px;
-  cursor:pointer;color:var(--yt-spec-text-primary,#0f0f0f);vertical-align:middle;padding:0;flex:none;
-  align-self:center}
-html[dark] .ytsm-btn,.ytsm-dark .ytsm-btn{color:#f1f1f1;border-color:#ffffff1f}
-.ytsm-btn:hover{background:#0000000d}
-.ytsm-dark.ytsm-btn:hover{background:#ffffff0d}
-.ytsm-menu{min-width:280px;max-height:360px;overflow-y:auto;overflow-x:hidden;
-  background:var(--yt-spec-menu-background,#fff);color:var(--yt-spec-text-primary,#0f0f0f);border-radius:12px;
-  box-shadow:0 4px 18px #00000038,0 0 0 1px #0000001a;font:13px/1.45 Roboto,Arial,sans-serif;padding:8px 0;
-  box-sizing:border-box}
-html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box-shadow:0 4px 18px #0009,0 0 0 1px #ffffff1a}
-.ytsm-menu input[type=text]{width:calc(100% - 24px);margin:0 12px 8px;box-sizing:border-box;padding:7px 10px;
-  border:1px solid #8884;border-radius:8px;background:transparent;color:inherit;outline:none;font:inherit}
-.ytsm-item{display:flex;align-items:center;gap:8px;padding:8px 12px;cursor:pointer;white-space:nowrap}
-.ytsm-item:hover{filter:brightness(0.95)}
-.ytsm-item .ytsm-type{font-size:10px;padding:1px 6px;border-radius:8px;border:1px solid currentColor;
-  opacity:.65;flex:none;margin-left:auto}
-.ytsm-item .ytsm-check{flex:none}
-.ytsm-item .ytsm-check:not(.on){visibility:hidden}
-.ytsm-new{border-top:1px solid #8884;margin-top:4px;padding-top:6px;cursor:pointer}
-.ytsm-new .lbl{padding:6px 12px 2px}
-.ytsm-new .row1{display:none;padding:2px 12px 0}
-.ytsm-new.open .row1{display:block}
-.ytsm-new .row2{display:none;padding:4px 12px 2px;gap:8px;align-items:center}
-.ytsm-new.open .row2{display:flex}
-.ytsm-new select{background:transparent;color:inherit;border:1px solid #8884;border-radius:6px;padding:4px;font:inherit;flex:1}
-.ytsm-create{border:0!important;border-radius:6px!important;background:#a5e8ae!important;color:#12341a!important;
-  font-weight:600;padding:6px 14px!important;cursor:pointer}
-.ytsm-create:hover{filter:brightness(.95)}
-.ytsm-err{color:#d33;font-size:11px;padding:2px 12px 4px}
-`;
+  .ytsm-btn{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;
+    margin:0 4px 0 0;background:transparent;border:1px solid #0000001f;border-radius:18px;
+    cursor:pointer;color:var(--yt-spec-text-primary,#0f0f0f);vertical-align:middle;padding:0;flex:none;
+    align-self:center}
+  html[dark] .ytsm-btn,.ytsm-dark .ytsm-btn{color:#f1f1f1;border-color:#ffffff1f}
+  .ytsm-btn:hover{background:#0000000d}
+  .ytsm-dark.ytsm-btn:hover{background:#ffffff0d}
+  .ytsm-menu{width:300px;max-height:380px;overflow-y:auto;overflow-x:hidden;color-scheme:dark;
+    background:#18181b;color:#f4f4f5;border:1px solid #2e2e33;border-radius:14px;
+    box-shadow:0 12px 32px #00000073,0 2px 8px #00000059;font:13px/1.45 Roboto,Arial,sans-serif;
+    padding:8px;box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#ffffff2e transparent}
+  .ytsm-menu::-webkit-scrollbar{width:8px}
+  .ytsm-menu::-webkit-scrollbar-thumb{background:#ffffff2e;border-radius:4px;border:2px solid transparent;
+    background-clip:content-box}
+  .ytsm-menu input[type=text]{width:100%;margin:0 0 6px;box-sizing:border-box;padding:9px 11px;
+    border:1px solid #ffffff14;border-radius:10px;background:#ffffff0a;color:#f4f4f5;
+    outline:none;font:inherit;transition:border-color .15s,background .15s}
+  .ytsm-menu input[type=text]::placeholder{color:#ffffff59}
+  .ytsm-menu input[type=text]:focus{border-color:#ffffff38;background:#ffffff10}
+  .ytsm-list{display:flex;flex-direction:column;gap:1px}
+  .ytsm-item{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;
+    cursor:pointer;white-space:nowrap;transition:background .12s;user-select:none}
+  .ytsm-item:hover{background:#ffffff12}
+  .ytsm-item .ytsm-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .ytsm-item .ytsm-check{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;
+    justify-content:center;border-radius:5px;border:1.5px solid #ffffff40;font-size:11px;line-height:1;
+    color:#18181b;transition:background .12s,border-color .12s}
+  .ytsm-item .ytsm-check.on{background:#f4f4f5;border-color:#f4f4f5}
+  .ytsm-item .ytsm-check:not(.on){color:transparent}
+  .ytsm-empty{padding:14px 10px;color:#ffffff59;font-size:12px;text-align:center}
+  .ytsm-new{border-top:1px solid #ffffff14;margin-top:8px;padding-top:8px}
+  .ytsm-new .lbl{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:9px;
+    cursor:pointer;color:#a1a1aa;user-select:none;transition:background .12s,color .12s}
+  .ytsm-new .lbl:hover{background:#ffffff10;color:#f4f4f5}
+  .ytsm-new .row1{display:none;padding:0 2px 2px;gap:6px;align-items:center}
+  .ytsm-new.open .row1{display:flex}
+  .ytsm-new .row1 input[type=text]{flex:1;width:auto;margin:0}
+  .ytsm-create{flex:none;border:0;border-radius:10px;background:#f4f4f5;color:#18181b;
+    font-weight:600;padding:9px 14px;cursor:pointer;font:600 13px Roboto,Arial,sans-serif;
+    transition:background .12s}
+  .ytsm-create:hover{background:#ffffff}
+  .ytsm-err{color:#f87171;font-size:11px;padding:6px 4px 2px}
+  .ytsm-err:empty{display:none}
+  `;
 
   const SUBSCRIBE_SELECTORS = [
     'ytd-subscribe-button-renderer',
@@ -540,12 +552,10 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     // persist channel + its subscription state once, on open
     await YTSM.ensureChannel(channel);
 
-    const dark = isDark();
     const r = btn.getBoundingClientRect();
     menuHost = document.createElement('div');
     menuHost.id = HOST_ID;
-    menuHost.style.cssText = 'position:absolute;top:' + (r.bottom + scrollY + 6) + 'px;left:' +
-      (r.left + scrollX) + 'px;width:0;height:0;z-index:220000';
+    menuHost.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;z-index:220000';
     document.documentElement.appendChild(menuHost);
     const shadow = menuHost.attachShadow({ mode: 'open' });
     const css = document.createElement('style');
@@ -553,8 +563,38 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     shadow.appendChild(css);
 
     const menu = document.createElement('div');
-    menu.className = 'ytsm-menu' + (dark ? ' ytsm-dark' : '');
+    menu.className = 'ytsm-menu';
     shadow.appendChild(menu);
+
+    // Keep the popover inside the viewport: open upward when there is not
+    // enough room below the button, and clamp horizontally.
+    function placeMenu() {
+      if (!menuHost || !menu || !btn.isConnected) return;
+      const gap = 6, pad = 8, limit = 380;
+      const rect = btn.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      menu.style.maxWidth = Math.max(200, vw - pad * 2) + 'px';
+      const mw = menu.offsetWidth || 300;
+      const desired = Math.min(menu.scrollHeight || limit, limit);
+      const below = vh - rect.bottom - gap - pad;
+      const above = rect.top - gap - pad;
+      let openAbove = false;
+      let avail = below;
+      if (desired > below) {
+        if (desired <= above || above > below) {
+          openAbove = true;
+          avail = above;
+        }
+      }
+      menu.style.maxHeight = Math.max(120, Math.min(limit, avail)) + 'px';
+      const mh = menu.offsetHeight;
+      let top = openAbove ? rect.top - gap - mh : rect.bottom + gap;
+      top = Math.max(pad, Math.min(top, vh - pad - mh));
+      const left = Math.max(pad, Math.min(rect.left, vw - pad - mw));
+      menuHost.style.top = (top + window.scrollY) + 'px';
+      menuHost.style.left = (left + window.scrollX) + 'px';
+    }
 
     const search = document.createElement('input');
     search.type = 'text';
@@ -562,6 +602,7 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     menu.appendChild(search);
 
     const listEl = document.createElement('div');
+    listEl.className = 'ytsm-list';
     listEl.textContent = 'Loading...';
     menu.appendChild(listEl);
 
@@ -569,29 +610,19 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     newBox.className = 'ytsm-new';
     const newLabel = document.createElement('div');
     newLabel.className = 'ytsm-item lbl';
-    newLabel.textContent = '+ Create new category';
+    newLabel.textContent = '+ New category';
     const row1 = document.createElement('div');
     row1.className = 'row1';
     const nameIn = document.createElement('input');
     nameIn.type = 'text';
     nameIn.placeholder = 'Category name';
-    row1.appendChild(nameIn);
-    const row2 = document.createElement('div');
-    row2.className = 'row2';
-    const typeSel = document.createElement('select');
-    for (const t of ['inclusive', 'exclusive']) {
-      const o = document.createElement('option');
-      o.value = t;
-      o.textContent = t;
-      typeSel.appendChild(o);
-    }
     const createBtn = document.createElement('button');
     createBtn.className = 'ytsm-create';
     createBtn.textContent = 'Create';
+    row1.append(nameIn, createBtn);
     const err = document.createElement('div');
     err.className = 'ytsm-err';
-    row2.append(typeSel, createBtn);
-    newBox.append(newLabel, row1, row2, err);
+    newBox.append(newLabel, row1, err);
     menu.appendChild(newBox);
 
     // re-render from FRESH storage data every time; never trust the cache
@@ -611,11 +642,9 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
         ck.className = 'ytsm-check' + (isMember ? ' on' : '');
         ck.textContent = '✓';
         const nm = document.createElement('span');
+        nm.className = 'ytsm-name';
         nm.textContent = c.name;
-        const ty = document.createElement('span');
-        ty.className = 'ytsm-type';
-        ty.textContent = c.type === 'exclusive' ? 'exclusive' : 'inclusive';
-        row.append(ck, nm, ty);
+        row.append(ck, nm);
         row.addEventListener('click', async () => {
           const dd = await YTSM.load();
           const cc = dd.categories.find((x) => x.id === c.id);
@@ -628,16 +657,18 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
       }
       if (!shown) {
         const empty = document.createElement('div');
-        empty.className = 'ytsm-item';
+        empty.className = 'ytsm-empty';
         empty.textContent = filter ? 'No match' : 'No categories yet';
         listEl.appendChild(empty);
       }
+      placeMenu();
     }
 
     search.addEventListener('input', () => renderList(search.value));
     newLabel.addEventListener('click', () => {
       newBox.classList.toggle('open');
       if (newBox.classList.contains('open')) nameIn.focus();
+      placeMenu();
     });
     nameIn.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') createBtn.click();
@@ -645,22 +676,24 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     });
     createBtn.addEventListener('click', async () => {
       const name = nameIn.value.trim();
-      if (!name) { err.textContent = 'Enter a name.'; return; }
+      if (!name) { err.textContent = 'Enter a name.'; placeMenu(); return; }
       const d = await YTSM.load();
       if (d.categories.some((c) => (c.name || '').toLowerCase() === name.toLowerCase())) {
         err.textContent = 'Category already exists.';
+        placeMenu();
         return;
       }
       err.textContent = '';
-      const cat = await YTSM.createCategory(name, typeSel.value);
+      const cat = await YTSM.createCategory(name);
       await YTSM.ensureChannel(channel);
       await YTSM.toggleCategory(channel.id, cat.id);
       nameIn.value = '';
       newBox.classList.remove('open');
       renderList(search.value);
     });
+    placeMenu();
     renderList('');
-    setTimeout(() => search.focus(), 0);
+    setTimeout(() => { placeMenu(); search.focus(); }, 0);
 
     // close on outside click / Escape
     const outside = (e) => {
@@ -672,9 +705,11 @@ html[dark] .ytsm-menu,.ytsm-dark .ytsm-menu{background:#282828;color:#f1f1f1;box
     };
     document.addEventListener('mousedown', outside, true);
     document.addEventListener('keydown', esc, true);
+    window.addEventListener('resize', placeMenu);
     menuHost.__off = () => {
       document.removeEventListener('mousedown', outside, true);
       document.removeEventListener('keydown', esc, true);
+      window.removeEventListener('resize', placeMenu);
     };
   }
 

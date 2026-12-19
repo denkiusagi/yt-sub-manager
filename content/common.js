@@ -3,7 +3,7 @@
 // Shared storage layer for YT Sub Manager content scripts.
 // Data shape:
 // {
-//   categories: [{ id, name, type: 'inclusive'|'exclusive', types: ['videos'|'shorts'|'live'], channels: [channelId,...] }],
+//   categories: [{ id, name, types: ['videos'|'shorts'|'live'], channels: [channelId,...], subsOnly }],
 //   channels:   { [channelId]: { id, name, handle, thumb, subbed } }
 // }
 
@@ -27,9 +27,9 @@ const YTSM = (() => {
         .map((c) => ({
           id: c.id,
           name: c.name,
-          type: c.type === 'exclusive' ? 'exclusive' : 'inclusive',
           types: normTypes(c.types),
-          channels: Array.isArray(c.channels) ? c.channels.filter((x) => typeof x === 'string') : []
+          channels: Array.isArray(c.channels) ? c.channels.filter((x) => typeof x === 'string') : [],
+          subsOnly: !!c.subsOnly
         })),
       channels: {}
     };
@@ -83,16 +83,6 @@ const YTSM = (() => {
 
   const uid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-  function isExcluded(channelId) {
-    // hidden from the normal sub feed only when subscribed on YouTube and
-    // member of an exclusive category
-    const ch = data?.channels[channelId];
-    if (!ch?.subbed) return false;
-    return data.categories.some(
-      (c) => c.type === 'exclusive' && c.channels.includes(channelId)
-    );
-  }
-
   async function ensureChannel({ id, name, handle, thumb, subbed, subbedSrc }) {
     await update((d) => {
       const ch = (d.channels[id] = d.channels[id] || { id, subbed: false });
@@ -122,8 +112,8 @@ const YTSM = (() => {
     });
   }
 
-  async function createCategory(name, type) {
-    const cat = { id: uid(), name, type: type === 'exclusive' ? 'exclusive' : 'inclusive', types: ['videos'], channels: [] };
+  async function createCategory(name) {
+    const cat = { id: uid(), name, types: ['videos'], channels: [], subsOnly: false };
     await update((d) => { d.categories.push(cat); });
     return cat;
   }
@@ -139,7 +129,6 @@ const YTSM = (() => {
     STORE_KEY,
     get data() { return data; },
     load, update, onChange, uid,
-    isExcluded,
     ensureChannel, toggleCategory, createCategory, deleteCategory
   };
 })();
