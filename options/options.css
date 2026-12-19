@@ -20,7 +20,7 @@ header {
 h1 { font-size: 17px; margin: 0; }
 h2 { font-size: 14px; margin: 22px 0 10px; display: flex; align-items: center; gap: 10px; }
 .spacer { flex: 1; }
-input[type=text], select {
+input[type=text] {
   padding: 7px 10px;
   border: 1px solid color-mix(in srgb, canvastext 25%, transparent);
   border-radius: 8px;
@@ -52,7 +52,6 @@ button.danger { color: #d33; }
 }
 .cat-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cat-head .name { flex: 1; min-width: 120px; font-weight: 600; }
-.count { opacity: .6; font-size: 12px; }
 .members { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .members .empty { opacity: .5; font-size: 12px; }
 .chan-row { display: flex; align-items: center; gap: 10px; }

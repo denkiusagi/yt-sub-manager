@@ -163,7 +163,7 @@ function chanRow(ch, { inCat = null, showSub = true } = {}) {
     cb.type = 'checkbox';
     cb.checked = !!ch.subbed;
     cb.addEventListener('change', () => {
-      YTSM.update((dt) => { dt.channels[ch.id].subbed = cb.checked; dt.channels[ch.id].subbedSrc = 'manual'; }).then(render);
+      YTSM.update((dt) => { dt.channels[ch.id].subbed = cb.checked; }).then(render);
     });
     sub.append(cb, document.createTextNode('On YT'));
     row.appendChild(sub);
@@ -248,7 +248,7 @@ async function addChannelFromForm(e) {
 
     await YTSM.update((dt) => {
       if (!dt.channels[id]) {
-        dt.channels[id] = { id, name: name || id, handle: handle ?? null, thumb: null, subbed: false, subbedSrc: 'default' };
+        dt.channels[id] = { id, name: name || id, handle: handle ?? null, thumb: null, subbed: false };
       } else if (handle || name) {
         if (handle) dt.channels[id].handle = handle;
         if (name) dt.channels[id].name = name;

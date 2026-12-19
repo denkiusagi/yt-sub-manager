@@ -552,7 +552,6 @@
     // persist channel + its subscription state once, on open
     await YTSM.ensureChannel(channel);
 
-    const r = btn.getBoundingClientRect();
     menuHost = document.createElement('div');
     menuHost.id = HOST_ID;
     menuHost.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;z-index:220000';
@@ -636,8 +635,7 @@
         shown++;
         const isMember = c.channels.includes(channel.id);
         const row = document.createElement('div');
-        row.classList.add('ytsm-item');
-        row.classList.toggle('on', isMember);
+        row.className = 'ytsm-item';
         const ck = document.createElement('span');
         ck.className = 'ytsm-check' + (isMember ? ' on' : '');
         ck.textContent = '✓';

@@ -41,9 +41,7 @@ const YTSM = (() => {
           name: typeof ch.name === 'string' ? ch.name : id,
           handle: typeof ch.handle === 'string' ? ch.handle : null,
           thumb: typeof ch.thumb === 'string' ? ch.thumb : null,
-          subbed: !!ch.subbed,
-          // provenance of the subscription flag (channel page, options, live)
-          ...(typeof ch.subbedSrc === 'string' ? { subbedSrc: ch.subbedSrc } : {})
+          subbed: !!ch.subbed
         };
       }
     }
@@ -83,16 +81,13 @@ const YTSM = (() => {
 
   const uid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-  async function ensureChannel({ id, name, handle, thumb, subbed, subbedSrc }) {
+  async function ensureChannel({ id, name, handle, thumb, subbed }) {
     await update((d) => {
       const ch = (d.channels[id] = d.channels[id] || { id, subbed: false });
       ch.name = name || ch.name || id;
       ch.handle = handle ?? ch.handle ?? null;
       ch.thumb = thumb || ch.thumb || null;
-      if (subbed !== undefined) {
-        ch.subbed = !!subbed;
-        ch.subbedSrc = subbedSrc || 'channel';
-      }
+      if (subbed !== undefined) ch.subbed = !!subbed;
     });
   }
 

@@ -112,7 +112,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
   let pageVideos = null;
   let pageErrors = null;
   let pageFeeds = null;        // pagination feeds: { rec, type, token, cfg, queue, chthumb }
-  let pageSeen = null;         // ids currently rendered on the category page
+  let pageSeen = null;         // ids already loaded for the category page
   let pageLoadingMore = false;
   let pageMoreIO = null;
   let pageReq = 0;
@@ -226,7 +226,7 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
 
   function renderChips() {
     if (!bar) return;
-    for (const el of [...bar.querySelectorAll('button, .note, .diag')]) el.remove();
+    for (const el of [...bar.querySelectorAll('button')]) el.remove();
     const d = YTSM.data;
     if (!d) return;
 
@@ -775,9 +775,8 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
     const videos = [];
     const feedsList = [];
     const seenVids = new Set();
-    let done = 0;
     const emit = () => {
-      if (onProgress) onProgress({ videos, errors, done, total: recs.length });
+      if (onProgress) onProgress({ videos, errors });
     };
 
     await poolAll(recs, 8, async (rec) => {
@@ -814,7 +813,6 @@ html[dark] .ytsm-card .ytsm-sub{color:#aaa}
       } catch (err) {
         errors.push({ id: rec.id, name: rec.name, why: String((err && err.message) || err) });
       } finally {
-        done++;
         emit();
       }
     });
